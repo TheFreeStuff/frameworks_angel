@@ -50,7 +50,7 @@ data class AngelContinuousShape(val radius: Dp) : Shape {
             close()
         }
 
-    private inline fun Path.corner(r: Float, map: (Float, Float) -> Pair<Float, Float>) {
+    private fun Path.corner(r: Float, map: (Float, Float) -> Pair<Float, Float>) {
         fun line(p: Pair<Float, Float>) = lineTo(p.first, p.second)
         fun cubic(p: Pair<Float, Float>, q: Pair<Float, Float>, e: Pair<Float, Float>) =
             cubicTo(p.first, p.second, q.first, q.second, e.first, e.second)
