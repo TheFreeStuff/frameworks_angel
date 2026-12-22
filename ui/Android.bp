@@ -1,0 +1,24 @@
+// Copyright (C) 2026 The Angel OS Project
+// SPDX-License-Identifier: Apache-2.0
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Visual language of The Angel OS: tokens, glass engine and components.
+android_library {
+    name: "AngelUi",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.kt"],
+    sdk_version: "current",
+    min_sdk_version: "35",
+    static_libs: [
+        "androidx.compose.animation_animation-core",
+        "androidx.compose.foundation_foundation",
+        "androidx.compose.material3_material3",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.ui_ui",
+    ],
+    kotlincflags: ["-Xjvm-default=all"],
+    use_resource_processor: true,
+}
