@@ -92,7 +92,14 @@ fun Modifier.angelGlass(
         } else {
             clip(shape)
                 .sampledBackdrop(backdrop, tier, radius, blurRadius)
-                .background(colors.glassTint)
+                .background(
+                    // Clear glass: refraction carries the shape, so it needs less tint.
+                    if (tier == GlassTier.LIQUID) {
+                        colors.glassTint.copy(alpha = colors.glassTint.alpha * 0.5f)
+                    } else {
+                        colors.glassTint
+                    }
+                )
         }
     return surface.border(1.dp, rim, shape)
 }
@@ -112,9 +119,10 @@ private fun Modifier.sampledBackdrop(
                 GlassEffectCache(
                     liquid = tier == GlassTier.LIQUID,
                     radiusPx = radius.toPx(),
-                    blurPx = blurRadius.toPx(),
-                    depthPx = 18.dp.toPx(),
-                    refractionPx = 14.dp.toPx(),
+                    // A heavy blur would wipe out the detail that makes the bending visible.
+                    blurPx = blurRadius.toPx() * if (tier == GlassTier.LIQUID) 0.2f else 1f,
+                    depthPx = 26.dp.toPx(),
+                    refractionPx = 40.dp.toPx(),
                 )
             }
         }
@@ -210,6 +218,11 @@ half4 main(float2 xy) {
     half4 mid = backdrop.eval(xy - shift);
     half red = backdrop.eval(xy - shift * (1.0 + dispersion)).r;
     half blue = backdrop.eval(xy - shift * (1.0 - dispersion)).b;
-    return half4(red, mid.g, blue, mid.a);
+
+    // Light from the upper left catches the lip, with a weaker glint on the far side.
+    float facing = dot(normal, float2(-0.5, -0.866));
+    float glint = t * t * t * (max(facing, 0.0) * 0.45 + max(-facing, 0.0) * 0.2);
+    half3 color = half3(red, mid.g, blue) + half3(glint * mid.a);
+    return half4(min(color, half3(mid.a)), mid.a);
 }
 """
