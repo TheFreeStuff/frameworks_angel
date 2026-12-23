@@ -279,6 +279,8 @@ object AngelOptions {
     // Lock screen
     val LockColor = Choice("lock.ink", LockInk.CHALK, LockInk.entries)
     val LockBig = Toggle("lock.big", true)
+    /** In dp, for the figures that grow taller without growing wider. */
+    val LockHeight = Range("lock.height", 150, 100..270, step = 5)
     val LockDepth = Toggle("lock.depth", true)
     val LockMedia = Toggle("lock.media", true).pinned()
     val ChargeScene = Toggle("lock.charge", true).pinned()
@@ -388,7 +390,7 @@ object AngelOptions {
             TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileLine, TileTilt, TileColors, TileSize,
             TileIcon, TileLabels, TileLabelSize, TileTouches,
             NotificationCorners, NotificationGap, NotificationOpacity, NotificationText, MediaCorners,
-            MediaColors, HomeIcons, HomeNames, LockColor, LockBig,
+            MediaColors, HomeIcons, HomeNames, LockColor, LockBig, LockHeight,
             LockDepth, LockMedia, ChargeScene,
             HomeBlur, HomeMenuBlur, HomeMenuCorners, HomeDots, VolumeCorners, VolumeWidth, VolumeHeight,
             BarClock, BarClockSize, BarSeconds, BarIcons, BarBattery, BarBatterySize, BarPercent, BarInset, BarPulldown, BarSleep,

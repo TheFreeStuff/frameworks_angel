@@ -70,4 +70,22 @@
     <string name="angel_page_favorites">Favorites</string>
     <string name="angel_page_player">Music</string>
     <string name="angel_page_links">Connections</string>
+
+    <!-- The cover: lock screen and notifications of the iOS theme -->
+    <string name="angel_cover_hidden">Notification</string>
+    <string name="angel_cover_none">No Older Notifications</string>
+    <string name="angel_cover_title">Notification Center</string>
+    <string name="angel_cover_less">Show less</string>
+    <string name="angel_cover_clear">Clear</string>
+    <string name="angel_cover_options">Options</string>
+    <string name="angel_cover_now">now</string>
+    <string name="angel_cover_torch">Flashlight</string>
+    <string name="angel_cover_camera">Camera</string>
+    <string name="angel_cover_previous">Previous</string>
+    <string name="angel_cover_play">Play or pause</string>
+    <string name="angel_cover_next">Next</string>
+    <plurals name="angel_cover_more">
+        <item quantity="one">%d more notification</item>
+        <item quantity="other">%d more notifications</item>
+    </plurals>
 </resources>

@@ -30,6 +30,17 @@ object AngelPanel {
         hidesNotices = alone && isGrid(AngelStyles.current(context))
     }
 
+    internal var cover: AngelCover? = null
+
+    /** The shade that opens now is the cover, which brings its own background. */
+    @JvmStatic fun coversShade(): Boolean = cover?.takesShade == true
+
+    /** The cover is, or would be if it opened now, what the panel moves. */
+    @JvmStatic fun isCovering(): Boolean = coversShade() || isCovered()
+
+    /** The cover is what is on the screen, whether it is the lock or not. */
+    @JvmStatic fun isCovered(): Boolean = cover?.isUp == true
+
     /** Goes one step back, if the grid is there to do it. */
     @JvmField var onBack: Runnable? = null
 
@@ -38,8 +49,12 @@ object AngelPanel {
 
     /** The grid has its own line on top, so of the header only the icons stay. */
     @JvmStatic
-    fun arrangeHeader(context: Context, expanded: ConstraintSet) {
+    fun arrangeHeader(context: Context, expanded: ConstraintSet, collapsed: ConstraintSet) {
         if (!isGrid(AngelStyles.current(context))) return
+        // The cover already says what time it is.
+        for (id in intArrayOf(R.id.clock, R.id.date)) {
+            collapsed.setVisibility(id, View.INVISIBLE)
+        }
         for (id in intArrayOf(R.id.clock, R.id.date, R.id.carrier_group)) {
             expanded.setVisibility(id, View.INVISIBLE)
         }

@@ -1,0 +1,1007 @@
+/*
+ * Copyright (C) 2026 The Angel OS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.systemui.angel
+
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import java.util.Date
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.theangelos.ui.R
+import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.AngelTypeface
+import org.theangelos.ui.settings.LockInk
+import org.theangelos.ui.theme.AngelTheme
+import org.theangelos.ui.theme.fontFamily
+
+// Measured on the real one, in points of a screen of 393 by 852.
+private val ClockTop = 108.dp
+private val ClockCompact = 127.dp
+private val ListTop = 242.dp
+private val CardMargin = 11.dp
+private val CardGap = 8.dp
+private val PenWidth = 14.dp
+private val ButtonSize = 50.dp
+private val ButtonSide = 71.dp
+private val ButtonBottom = 83.dp
+private val BottomRoom = 124.dp
+
+/** What the finger may not take from the panel, which is what closes the cover. */
+private val HandleZone = 56.dp
+
+private val Soft = Color.White.copy(alpha = 0.62f)
+
+private val LocalCover = compositionLocalOf<AngelCover> { error("No cover") }
+private val LocalScreen = compositionLocalOf { ScreenSize(1, 1) }
+
+@Composable
+internal fun CoverFace(cover: AngelCover) {
+    AngelTheme {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val screen = ScreenSize(constraints.maxWidth, constraints.maxHeight)
+            CompositionLocalProvider(LocalCover provides cover, LocalScreen provides screen) {
+                Face(cover, screen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Face(cover: AngelCover, screen: ScreenSize) {
+    val density = LocalDensity.current
+    val list = rememberLazyListState()
+    val open = remember { mutableStateMapOf<String, Boolean>() }
+    val notices = cover.notices
+    val fresh = remember(notices) { notices.filter { it.fresh }.groupBy { it.owner } }
+    val older = remember(notices) { notices.filterNot { it.fresh }.groupBy { it.owner } }
+    val player = rememberNowPlaying()
+    val hasPlayer = AngelTheme.style[AngelOptions.LockMedia] && player.title != null
+
+    // Each visit starts from the top, with everything stacked again.
+    LaunchedEffect(cover.visit) {
+        open.clear()
+        list.scrollToItem(0)
+    }
+
+    val tall = AngelTheme.style[AngelOptions.LockHeight].dp
+    val compact = minOf(tall, ClockCompact)
+    // On the lock the new ones wait at the bottom, as far down as they fit.
+    var restHeight by remember { mutableStateOf(0) }
+    val top =
+        if (cover.isLock) {
+            with(density) {
+                val free = screen.height.toDp() - BottomRoom - restHeight.toDp()
+                maxOf(free, ClockTop + tall + 14.dp).coerceAtLeast(ListTop)
+            }
+        } else {
+            ListTop
+        }
+    val topPx = with(density) { top.toPx() }
+    val listY by remember(topPx) {
+        derivedStateOf {
+            if (list.firstVisibleItemIndex > 0) -topPx else topPx - list.firstVisibleItemScrollOffset
+        }
+    }
+
+    // It rests either all the way down or all the way up, never in between.
+    val travel = topPx - with(density) { ListTop.toPx() }
+    LaunchedEffect(list.isScrollInProgress) {
+        if (list.isScrollInProgress || !cover.isLock || list.firstVisibleItemIndex > 0) {
+            return@LaunchedEffect
+        }
+        val at = list.firstVisibleItemScrollOffset.toFloat()
+        if (at <= 0f || at >= travel) return@LaunchedEffect
+        list.animateScrollBy(if (at > travel * 0.4f) travel - at else -at, spring(1f, 260f))
+    }
+
+    SideEffect {
+        val handle = with(density) { HandleZone.toPx() }
+        val bar = with(density) { 44.dp.toPx() }
+        val centre = with(density) { ButtonSide.toPx() }
+        val reach = with(density) { ButtonSize.toPx() } * 0.8f
+        val row = screen.height - with(density) { ButtonBottom.toPx() }
+        cover.takesTouch = { x, y ->
+            val onButton =
+                kotlin.math.abs(y - row) < reach &&
+                    (kotlin.math.abs(x - centre) < reach ||
+                        kotlin.math.abs(x - (screen.width - centre)) < reach)
+            onButton || (y > bar && y < screen.height - handle && !cover.isOnSensor(x, y))
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = list,
+        contentPadding = PaddingValues(start = CardMargin, end = CardMargin, bottom = BottomRoom),
+        verticalArrangement = Arrangement.spacedBy(CardGap),
+    ) {
+        item("top") { Spacer(Modifier.height((top - CardGap).coerceAtLeast(0.dp))) }
+        if (cover.isLock) {
+            item("fresh") {
+                Column(
+                    Modifier.onSizeChanged { restHeight = it.height },
+                    verticalArrangement = Arrangement.spacedBy(CardGap),
+                ) {
+                    for ((owner, group) in fresh) {
+                        Stack("new:$owner", group, open)
+                    }
+                    if (hasPlayer) Player(player)
+                }
+            }
+        } else if (hasPlayer) {
+            item("player") { Player(player) }
+        }
+        if (older.isNotEmpty()) {
+            item("heading") {
+                Heading(onClear = { cover.clear(older.values.flatten()) })
+            }
+            items(older.entries.toList(), key = { "old:" + it.key }) { (owner, group) ->
+                // On the lock they wait out of sight, and nobody should see them go there.
+                val moves = if (cover.isLock) null else spring<IntOffset>(0.86f, 380f)
+                Box(Modifier.animateItem(placementSpec = moves)) { Stack("old:$owner", group, open) }
+            }
+        } else {
+            item("none") {
+                Label(
+                    stringResource(R.string.angel_cover_none),
+                    17.sp,
+                    color = Soft,
+                    modifier = Modifier.fillMaxWidth().sinking().padding(top = 40.dp),
+                    centred = true,
+                )
+            }
+        }
+        // Enough room to bring the clock down to its small size even with an empty list.
+        if (cover.isLock) item("room") { Spacer(Modifier.height(screenRest(screen))) }
+    }
+
+    Clock(tall, compact, listY = { listY })
+    Buttons(cover)
+    Sensor(cover)
+}
+
+@Composable
+private fun screenRest(screen: ScreenSize): Dp =
+    with(LocalDensity.current) { (screen.height.toDp() - ListTop - BottomRoom - 120.dp) * 0.5f }
+
+@Composable
+private fun rememberMinute(): Long {
+    val cover = LocalCover.current
+    val now by
+        produceState(System.currentTimeMillis(), cover.isShown) {
+            while (cover.isShown) {
+                value = System.currentTimeMillis()
+                delay(DateUtils.MINUTE_IN_MILLIS - value % DateUtils.MINUTE_IN_MILLIS + 20)
+            }
+        }
+    return now
+}
+
+// The date and the clock
+
+@Composable
+private fun Clock(tall: Dp, compact: Dp, listY: () -> Float) {
+    val context = LocalContext.current
+    val cover = LocalCover.current
+    val screen = LocalScreen.current
+    val style = AngelTheme.style
+    val now = rememberMinute()
+    val locale = context.resources.configuration.locales[0]
+    val date =
+        remember(now / DateUtils.HOUR_IN_MILLIS, locale) {
+            DateFormat.format(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), now)
+                .toString()
+                .replaceFirstChar { it.titlecase(locale) }
+        }
+    val full = DateFormat.is24HourFormat(context)
+    val time = remember(now, full) { DateFormat.format(if (full) "H:mm" else "h:mm", now).toString() }
+    val ink = style[AngelOptions.LockColor]
+    val tint = if (ink == LockInk.ACCENT) AngelTheme.colors.accent else null
+    val face = style[AngelOptions.LockFont]
+    val figures = remember(face) { Figures(if (face == AngelTypeface.INTER) null else face.family) }
+    val glass = with(LocalDensity.current) { remember { CoverGlass(density) } }
+
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$time, $date" }) {
+        val start = ClockTop.toPx()
+        val list = listY()
+        val room = list - ListTop.toPx() + ClockTop.toPx() + ClockCompact.toPx() - start
+        val height = room.coerceIn(compact.toPx(), tall.toPx())
+        // Once it is as small as it gets, it leaves with the list.
+        val pushed = (list - ListTop.toPx()).coerceAtMost(0f)
+        if (pushed < -start - height) return@Canvas
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            native.save()
+            native.translate(0f, pushed)
+            figures.drawDate(native, date, size.width / 2, 100.dp.toPx(), 21.dp.toPx())
+            val path = figures.time(time, height, density)
+            val left = (size.width - figures.width) / 2
+            native.translate(left, start)
+            val pen = if (figures.isTraced) PenWidth.toPx() else 0f
+            val y = start + pushed + if (cover.isLock) cover.slide else 0f
+            glass.drawFigures(native, cover.wallpaper, screen, left, y, path, height, pen, tint)
+            if (figures.isTraced) {
+                val dots = figures.dots
+                val thick = pen * DOT
+                glass.drawFigures(native, cover.wallpaper, screen, left, y, dots, height, thick, tint, true)
+            }
+            native.restore()
+        }
+        if (cover.isLock) padlock(cover.isUnlocked, 58.dp.toPx() + pushed)
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.padlock(open: Boolean, y: Float) {
+    val u = 1.dp.toPx()
+    val c = size.width / 2
+    drawRoundRect(
+        Color.White,
+        Offset(c - 7 * u, y),
+        Size(14 * u, 11 * u),
+        androidx.compose.ui.geometry.CornerRadius(2.6f * u),
+    )
+    rotate(if (open) -28f else 0f, Offset(c - 4.4f * u, y)) {
+        drawArc(
+            Color.White,
+            180f,
+            180f,
+            false,
+            Offset(c - 4.4f * u, y - 7.5f * u),
+            Size(8.8f * u, 9f * u),
+            style = Stroke(1.9f * u),
+        )
+        drawLine(Color.White, Offset(c - 4.4f * u, y - 3 * u), Offset(c - 4.4f * u, y + u), 1.9f * u)
+        if (!open) {
+            drawLine(Color.White, Offset(c + 4.4f * u, y - 3 * u), Offset(c + 4.4f * u, y + u), 1.9f * u)
+        }
+    }
+}
+
+/** Builds the outline of the time once for each height, and keeps the last one. */
+private class Figures(private val family: String?) {
+    val isTraced = family == null
+    private val outline = Path()
+    /** Those of the colon, each to be marked with a round and somewhat thicker pen. */
+    val dots = Path()
+    private var last = ""
+    private var lastHeight = 0f
+    var width = 0f
+        private set
+
+    private val letters =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface =
+                Typeface.create(Typeface.create(family ?: "angel-inter", Typeface.NORMAL), 600, false)
+            textAlign = Paint.Align.CENTER
+            color = android.graphics.Color.WHITE
+        }
+
+    fun drawDate(canvas: android.graphics.Canvas, date: String, x: Float, base: Float, size: Float) {
+        letters.textSize = size
+        canvas.drawText(date, x, base, letters)
+    }
+
+    fun time(time: String, height: Float, density: Float): Path {
+        if (time == last && height == lastHeight) return outline
+        last = time
+        lastHeight = height
+        outline.rewind()
+        dots.rewind()
+        if (family != null) write(time, height, density) else trace(time, height, density)
+        return outline
+    }
+
+    /** With the letters of a font, which stretch as a picture does. */
+    private fun write(time: String, height: Float, density: Float) {
+        letters.textSize = 200f
+        letters.textAlign = Paint.Align.LEFT
+        letters.getTextPath(time, 0, time.length, 0f, 0f, outline)
+        letters.textAlign = Paint.Align.CENTER
+        val box = RectF()
+        outline.computeBounds(box, true)
+        width = (300 * density).coerceAtMost(box.width() * height / box.height())
+        val fit = android.graphics.Matrix()
+        fit.setRectToRect(box, RectF(0f, 0f, width, height), android.graphics.Matrix.ScaleToFit.FILL)
+        outline.transform(fit)
+    }
+
+    private fun trace(time: String, height: Float, density: Float) {
+        val stroke = PenWidth.value * density
+        val digit = 66 * density
+        val gap = 8 * density
+        var x = 0f
+        for (letter in time) {
+            if (letter == ':') {
+                val r = stroke * DOT / 2
+                val apart = 14 * density + height * 0.05f
+                for (y in floatArrayOf(-apart, apart)) {
+                    dots.moveTo(x + r, height * 0.5f + y)
+                    dots.rLineTo(0.01f, 0f)
+                }
+                x += r * 2 + gap
+                continue
+            }
+            val value = Character.digit(letter, 10)
+            if (value < 0) continue
+            // A one is narrower than the rest.
+            val wide = if (value == 1) digit * 0.62f else digit
+            val line = AngelNumerals.path('0' + value, digit - stroke, height - stroke)
+            outline.addPath(line, x + stroke / 2 - (digit - wide) * 0.45f, stroke / 2)
+            x += wide + gap
+        }
+        width = x - gap
+    }
+}
+
+// The cards
+
+/** Glass that knows where it is on the screen, so the wallpaper goes on through it. */
+@Composable
+private fun Modifier.frosted(radius: Dp, tint: Color = Color.White.copy(alpha = 0.14f)): Modifier {
+    val cover = LocalCover.current
+    val screen = LocalScreen.current
+    val glass = with(LocalDensity.current) { remember { CoverGlass(density) } }
+    var place by remember { mutableStateOf(Offset.Zero) }
+    val argb =
+        android.graphics.Color.argb(tint.alpha, tint.red, tint.green, tint.blue)
+    return onGloballyPositioned { place = it.positionInRoot() }
+        .drawBehind {
+            drawIntoCanvas {
+                glass.draw(
+                    it.nativeCanvas,
+                    cover.wallpaper,
+                    screen,
+                    place.x,
+                    place.y + if (cover.isLock) cover.slide else 0f,
+                    size.width,
+                    size.height,
+                    radius.toPx().coerceAtMost(size.minDimension / 2),
+                    argb,
+                )
+            }
+        }
+}
+
+/** The cards sink and fade as they reach the buttons, like a pile being formed. */
+@Composable
+private fun Modifier.sinking(): Modifier {
+    val screen = LocalScreen.current
+    var bottom by remember { mutableStateOf(0f) }
+    return onGloballyPositioned { bottom = it.positionInRoot().y + it.size.height }
+        .graphicsLayer {
+            val limit = screen.height - BottomRoom.toPx() + 4.dp.toPx()
+            val sunk = ((bottom - limit) / (size.height * 0.9f)).coerceIn(0f, 1f)
+            if (sunk > 0f) {
+                transformOrigin = TransformOrigin(0.5f, 0f)
+                scaleX = 1f - sunk * 0.12f
+                scaleY = scaleX
+                alpha = (1f - sunk * 1.6f).coerceIn(0f, 1f)
+                translationY = -sunk * size.height * 0.35f
+            }
+        }
+}
+
+@Composable
+private fun Stack(id: String, group: List<CoverNotice>, open: MutableMap<String, Boolean>) {
+    val cover = LocalCover.current
+    val expanded = open[id] == true && group.size > 1
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(CardGap),
+    ) {
+        if (expanded) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Label(group[0].app, 20.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Pill(stringResource(R.string.angel_cover_less)) { open.remove(id) }
+                ClearButton { cover.clear(group) }
+            }
+            // They come out from behind the first one.
+            val fan = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { fan.animateTo(1f, spring(0.82f, 300f)) }
+            for ((n, notice) in group.withIndex()) {
+                Box(
+                    Modifier.zIndex(-n.toFloat()).graphicsLayer {
+                        translationY = (fan.value - 1f) * n * (size.height + CardGap.toPx())
+                        if (n > 0) alpha = (fan.value * 1.6f).coerceIn(0f, 1f)
+                    }
+                ) {
+                    Card(notice, emptyList()) { cover.open(notice) }
+                }
+            }
+        } else {
+            val behind = (group.size - 1).coerceAtMost(2)
+            Box(Modifier.fillMaxWidth().padding(bottom = 8.dp * behind)) {
+                for (n in behind downTo 1) {
+                    Box(
+                        Modifier.matchParentSize()
+                            .offset(y = 8.dp * n)
+                            .padding(horizontal = 12.dp * n)
+                            .sinking()
+                            .graphicsLayer { alpha = 1f - n * 0.25f }
+                            .frosted(24.dp, Color.White.copy(alpha = 0.10f))
+                    )
+                }
+                Card(group[0], group.drop(1)) {
+                    if (group.size > 1) open[id] = true else cover.open(group[0])
+                }
+            }
+        }
+    }
+}
+
+/** One notification. Clearing it takes [rest] with it, the ones it has behind. */
+@Composable
+private fun Card(notice: CoverNotice, rest: List<CoverNotice>, onTap: () -> Unit) {
+    val cover = LocalCover.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    // The finger moves it at once. Only what happens when it lets go is an animation.
+    var shift by remember(notice.key) { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    suspend fun glide(to: Float, speed: Float = 0f) =
+        animate(shift, to, speed, spring(0.82f, 420f)) { value, _ -> shift = value }
+    fun back() {
+        settling?.cancel()
+        settling = scope.launch { glide(0f) }
+    }
+    var width by remember { mutableStateOf(1) }
+    var held by remember(notice.key) { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    val press by animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.7f, 600f))
+    val choices = with(density) { 164.dp.toPx() }
+
+    // The finger is followed from here, because the card itself moves away from under it.
+    Box(
+        Modifier.fillMaxWidth()
+            .sinking()
+            .onSizeChanged { width = it.width }
+            .draggable(
+                rememberDraggableState { by ->
+                    shift = (shift + by).coerceAtMost(width * 0.5f)
+                },
+                Orientation.Horizontal,
+                onDragStarted = { settling?.cancel() },
+                onDragStopped = { speed ->
+                    val end = shift + speed * 0.12f
+                    settling = scope.launch { when {
+                        end < -width * 0.62f && cover.canClear(notice) -> {
+                            glide(-width * 1.1f, speed)
+                            cover.clear(rest + notice)
+                            // Still here if the system has kept it.
+                            delay(600)
+                            glide(0f)
+                        }
+                        end < -choices * 0.4f ->
+                            glide(-choices, speed)
+                        end > width * 0.4f -> {
+                            cover.open(notice)
+                            glide(0f)
+                        }
+                        else -> glide(0f, speed)
+                    } }
+                },
+            )
+    ) {
+        val revealed by remember { derivedStateOf { shift < -1f } }
+        if (revealed) {
+            Row(
+                Modifier.matchParentSize(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                Choice(R.string.angel_cover_options, { -shift / choices }) {
+                    back()
+                    cover.showOptions(notice)
+                }
+                Choice(R.string.angel_cover_clear, { -shift / choices }) {
+                    cover.clear(rest + notice)
+                    back()
+                }
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .graphicsLayer {
+                    translationX = shift
+                    scaleX = press
+                    scaleY = press
+                }
+                .pointerInput(notice, rest) {
+                    detectTapGestures(
+                        onPress = {
+                            pressed = true
+                            tryAwaitRelease()
+                            pressed = false
+                        },
+                        onLongPress = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            held = !held
+                        },
+                    ) {
+                        when {
+                            shift < -1f -> back()
+                            else -> onTap()
+                        }
+                    }
+                }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick {
+                        onTap()
+                        true
+                    }
+                }
+                .frosted(24.dp)
+                .animateContentSize(spring(0.86f, 380f))
+        ) {
+            CardContent(notice, rest.size, held)
+            if (held) {
+                for ((n, action) in notice.actions.withIndex()) {
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .drawBehind {
+                                drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width, 1f))
+                            }
+                            .pointerInput(action) {
+                                detectTapGestures {
+                                    held = false
+                                    cover.act(notice, n)
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                    ) {
+                        Label(action, 16.sp, FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardContent(notice: CoverNotice, more: Int, whole: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp)) {
+            val person = notice.person
+            if (person != null) {
+                Picture(person, Modifier.size(38.dp).clip(CircleShape))
+                notice.icon?.let {
+                    Picture(it, Modifier.align(Alignment.BottomEnd).size(18.dp))
+                }
+            } else {
+                notice.icon?.let { Picture(it, Modifier.size(38.dp).align(Alignment.Center)) }
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(
+                    notice.title.toString(),
+                    15.sp,
+                    FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Label(ago(notice.time), 13.sp, color = Soft, modifier = Modifier.padding(start = 8.dp))
+            }
+            if (notice.text.isNotBlank()) {
+                Label(notice.text.toString(), 15.sp, lines = if (whole) 14 else 4)
+            }
+            if (more > 0) {
+                Label(
+                    LocalContext.current.resources.getQuantityString(
+                        R.plurals.angel_cover_more,
+                        more,
+                        more,
+                    ),
+                    13.sp,
+                    color = Soft,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        notice.picture?.let {
+            Picture(it, Modifier.padding(start = 10.dp).size(38.dp).clip(RoundedCornerShape(7.dp)))
+        }
+    }
+}
+
+@Composable
+private fun ago(time: Long): String {
+    val now = rememberMinute()
+    val context = LocalContext.current
+    return remember(now, time) {
+        val age = now - time
+        when {
+            age < DateUtils.MINUTE_IN_MILLIS -> context.getString(R.string.angel_cover_now)
+            age < DateUtils.HOUR_IN_MILLIS ->
+                DateUtils.getRelativeTimeSpanString(
+                        time,
+                        now,
+                        DateUtils.MINUTE_IN_MILLIS,
+                        DateUtils.FORMAT_ABBREV_RELATIVE,
+                    )
+                    .toString()
+            DateUtils.isToday(time) -> DateFormat.getTimeFormat(context).format(Date(time))
+            age < DateUtils.WEEK_IN_MILLIS ->
+                DateUtils.formatDateTime(
+                    context,
+                    time,
+                    DateUtils.FORMAT_SHOW_WEEKDAY or
+                        DateUtils.FORMAT_ABBREV_WEEKDAY or
+                        DateUtils.FORMAT_SHOW_TIME,
+                )
+            else -> DateUtils.formatDateTime(context, time, DateUtils.FORMAT_ABBREV_MONTH)
+        }
+    }
+}
+
+/** What shows up under a card that is pulled aside. */
+@Composable
+private fun Choice(label: Int, shown: () -> Float, onClick: () -> Unit) {
+    val text = stringResource(label)
+    Box(
+        Modifier.width(74.dp)
+            .fillMaxHeight()
+            .graphicsLayer {
+                val t = shown().coerceIn(0f, 1f)
+                alpha = t
+                scaleX = 0.7f + 0.3f * t
+                scaleY = scaleX
+            }
+            .frosted(24.dp)
+            .tap(text, onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Label(text, 14.sp, FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun Heading(onClear: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .sinking()
+            .padding(start = 12.dp, end = 2.dp, top = 14.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label(
+            stringResource(R.string.angel_cover_title),
+            22.sp,
+            FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        ClearButton(onClear)
+    }
+}
+
+/** A cross that asks before it clears. */
+@Composable
+private fun ClearButton(onClear: () -> Unit) {
+    var asks by remember { mutableStateOf(false) }
+    val text = stringResource(R.string.angel_cover_clear)
+    LaunchedEffect(asks) {
+        if (asks) {
+            delay(3000)
+            asks = false
+        }
+    }
+    Box(
+        Modifier.animateContentSize(spring(0.8f, 500f))
+            .height(30.dp)
+            .frosted(15.dp)
+            .tap(text) {
+                if (asks) onClear()
+                asks = !asks
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (asks) {
+            Label(text, 15.sp, FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
+        } else {
+            Canvas(Modifier.size(30.dp)) {
+                val a = 10.5.dp.toPx()
+                val b = size.width - a
+                val w = 1.9.dp.toPx()
+                drawLine(Color.White, Offset(a, a), Offset(b, b), w, StrokeCap.Round)
+                drawLine(Color.White, Offset(b, a), Offset(a, b), w, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.height(30.dp).frosted(15.dp).tap(text, onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Label(text, 15.sp, FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun Player(player: AngelNowPlaying) {
+    Row(
+        Modifier.fillMaxWidth().sinking().frosted(28.dp).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val art = player.cover
+            if (art != null) Picture(art, Modifier.fillMaxSize())
+            else Glyph(R.drawable.angel_glyph_note, 26.dp)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Label(player.title.orEmpty(), 16.sp, FontWeight.SemiBold)
+            Label(player.artist.orEmpty(), 15.sp, color = Soft)
+        }
+        val previous = stringResource(R.string.angel_cover_previous)
+        val toggle = stringResource(R.string.angel_cover_play)
+        val next = stringResource(R.string.angel_cover_next)
+        Box(Modifier.size(38.dp).tap(previous) { player.previous() }, Alignment.Center) {
+            Glyph(R.drawable.angel_glyph_previous, 24.dp)
+        }
+        Box(Modifier.size(44.dp).tap(toggle) { player.toggle() }, Alignment.Center) {
+            Glyph(
+                if (player.playing) R.drawable.angel_glyph_pause else R.drawable.angel_glyph_play,
+                32.dp,
+            )
+        }
+        Box(Modifier.size(38.dp).tap(next) { player.next() }, Alignment.Center) {
+            Glyph(R.drawable.angel_glyph_next, 24.dp)
+        }
+    }
+}
+
+// The buttons
+
+@Composable
+private fun Buttons(cover: AngelCover) {
+    Box(Modifier.fillMaxSize()) {
+        val side = ButtonSide - ButtonSize / 2
+        val low = ButtonBottom - ButtonSize / 2
+        HoldButton(
+            R.drawable.angel_glyph_torch,
+            stringResource(R.string.angel_cover_torch),
+            cover.torch,
+            Modifier.align(Alignment.BottomStart).padding(start = side, bottom = low),
+            cover::toggleTorch,
+        )
+        HoldButton(
+            R.drawable.angel_glyph_camera,
+            stringResource(R.string.angel_cover_camera),
+            false,
+            Modifier.align(Alignment.BottomEnd).padding(end = side, bottom = low),
+            cover::openCamera,
+        )
+    }
+}
+
+/** It swells under the finger and only acts when held, so that a pocket cannot press it. */
+@Composable
+private fun HoldButton(icon: Int, label: String, on: Boolean, modifier: Modifier, act: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    var down by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (down) 1.32f else 1f, spring(0.55f, 420f))
+    val lit by animateFloatAsState(if (on) 1f else 0f, spring(1f, 700f))
+    Box(
+        modifier
+            .size(ButtonSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .frosted(ButtonSize / 2, Color.White.copy(alpha = 0.12f + 0.84f * lit))
+            .pointerInput(act) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    down = true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val released = withTimeoutOrNull(HOLD) { waitForUpOrCancellation() ?: Unit }
+                    if (released == null) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        act()
+                        down = false
+                        waitForUpOrCancellation()
+                    }
+                    down = false
+                }
+            }
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    act()
+                    true
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(icon),
+            null,
+            Modifier.size(24.dp),
+            colorFilter = ColorFilter.tint(if (lit > 0.5f) Color.Black else Color.White),
+        )
+    }
+}
+
+private const val HOLD = 260L
+private const val DOT = 1.16f
+
+/** iPhones have no reader under the glass; here a thin ring says where to put the finger. */
+@Composable
+private fun Sensor(cover: AngelCover) {
+    val sensor = cover.sensor ?: return
+    if (!cover.isLock || cover.isUnlocked) return
+    Canvas(Modifier.fillMaxSize()) {
+        drawCircle(
+            Color.White.copy(alpha = 0.34f),
+            sensor.radius * 0.82f,
+            Offset(sensor.x, sensor.y),
+            style = Stroke(1.5.dp.toPx()),
+        )
+    }
+}
+
+// Pieces
+
+@Composable
+private fun Label(
+    text: String,
+    size: TextUnit,
+    weight: FontWeight = FontWeight.Normal,
+    color: Color = Color.White,
+    lines: Int = 1,
+    modifier: Modifier = Modifier,
+    centred: Boolean = false,
+) {
+    val family = fontFamily(AngelTheme.style[AngelOptions.TextFont])
+    BasicText(
+        text,
+        modifier,
+        TextStyle(
+            color = color,
+            fontSize = size,
+            fontWeight = weight,
+            fontFamily = family,
+            lineHeight = size * 1.3f,
+            letterSpacing = (-0.01).sp,
+            textAlign =
+                if (centred) androidx.compose.ui.text.style.TextAlign.Center
+                else androidx.compose.ui.text.style.TextAlign.Start,
+        ),
+        overflow = TextOverflow.Ellipsis,
+        maxLines = lines,
+    )
+}
+
+@Composable
+private fun Picture(bitmap: ImageBitmap, modifier: Modifier) =
+    Image(bitmap, null, modifier, contentScale = ContentScale.Crop)
+
+@Composable
+private fun Glyph(icon: Int, size: Dp) =
+    Image(painterResource(icon), null, Modifier.size(size), colorFilter = ColorFilter.tint(Color.White))
+
+private fun Modifier.tap(label: String, onClick: () -> Unit): Modifier =
+    pointerInput(onClick) { detectTapGestures { onClick() } }
+        .semantics {
+            contentDescription = label
+            role = Role.Button
+            onClick {
+                onClick()
+                true
+            }
+        }
