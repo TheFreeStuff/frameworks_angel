@@ -145,7 +145,7 @@ fun AngelChoice(
             size = 15.sp,
             weight = FontWeight.Medium,
             align = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             font = font,
         )
     }
