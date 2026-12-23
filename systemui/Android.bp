@@ -1,0 +1,13 @@
+// Copyright (C) 2026 The Angel OS Project
+// SPDX-License-Identifier: Apache-2.0
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Compiled inside SystemUI-core, whose internal classes these sources use.
+filegroup {
+    name: "AngelSystemUI-srcs",
+    srcs: ["src/**/*.kt"],
+    visibility: ["//frameworks/base/packages/SystemUI:__subpackages__"],
+}

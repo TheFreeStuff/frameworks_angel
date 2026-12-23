@@ -9,7 +9,6 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -21,7 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -32,6 +31,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.GlassTier
 import org.theangelos.ui.shape.AngelContinuousShape
 import org.theangelos.ui.theme.AngelTheme
@@ -54,7 +54,7 @@ fun rememberAngelBackdrop(): AngelBackdrop {
  */
 @Composable
 fun Modifier.angelBackdropSource(backdrop: AngelBackdrop): Modifier =
-    if (AngelTheme.style.tier == GlassTier.LITE) {
+    if (AngelTheme.style[AngelOptions.Tier] == GlassTier.LITE) {
         this
     } else {
         onGloballyPositioned { backdrop.origin = it.positionInRoot() }
@@ -75,20 +75,13 @@ fun Modifier.angelGlass(
     blurRadius: Dp = 22.dp,
 ): Modifier {
     val colors = AngelTheme.colors
-    val tier = if (backdrop == null) GlassTier.LITE else AngelTheme.style.tier
+    val tier = if (backdrop == null) GlassTier.LITE else AngelTheme.style[AngelOptions.Tier]
     val shape = remember(radius) { AngelContinuousShape(radius) }
-    val rim =
-        remember(colors) {
-            Brush.linearGradient(
-                0f to colors.rimBright,
-                0.45f to colors.rimDim,
-                1f to colors.rimBright.copy(alpha = colors.rimBright.alpha * 0.55f),
-            )
-        }
+    val rim = rememberRim()
 
     val surface =
         if (backdrop == null || tier == GlassTier.LITE) {
-            clip(shape).background(colors.glassTintLite)
+            return angelSurface(shape, colors.glassTintLite, rim)
         } else {
             clip(shape)
                 .sampledBackdrop(backdrop, tier, radius, blurRadius)
@@ -101,7 +94,7 @@ fun Modifier.angelGlass(
                     }
                 )
         }
-    return surface.border(1.dp, rim, shape)
+    return surface.angelSurface(shape, Color.Transparent, rim)
 }
 
 @Composable

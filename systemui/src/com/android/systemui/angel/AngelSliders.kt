@@ -1,0 +1,295 @@
+/*
+ * Copyright (C) 2026 The Angel OS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.systemui.angel
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.android.app.tracing.coroutines.launchTraced as launch
+import com.android.compose.ui.graphics.painter.rememberDrawablePainter
+import com.android.systemui.brightness.domain.model.GammaBrightness
+import com.android.systemui.brightness.ui.viewmodel.BrightnessSliderViewModel
+import com.android.systemui.brightness.ui.viewmodel.Drag
+import com.android.systemui.res.R
+import com.android.systemui.util.policy.PolicyRestriction
+import kotlin.math.roundToInt
+import org.theangelos.ui.components.AngelBarSlider
+import org.theangelos.ui.components.AngelPillar
+import org.theangelos.ui.components.AngelText
+import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.SliderShape
+import org.theangelos.ui.settings.TilePalette
+import org.theangelos.ui.theme.AngelPigments
+import org.theangelos.ui.theme.AngelTheme
+import org.theangelos.ui.theme.contentColorOn
+
+/** Brightness. A tap switches automatic brightness. */
+@Composable
+internal fun AngelBrightness(
+    viewModel: BrightnessSliderViewModel,
+    vertical: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val gamma = viewModel.currentBrightness.value
+    val min = viewModel.minBrightness.value
+    val span = (viewModel.maxBrightness.value - min).coerceAtLeast(1)
+    val scope = rememberCoroutineScope()
+    val restriction by
+        viewModel.policyRestriction.collectAsStateWithLifecycle(PolicyRestriction.NoRestriction)
+    val overridden by viewModel.brightnessOverriddenByWindow.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var dragged by remember { mutableStateOf<Float?>(null) }
+    val value = dragged ?: ((gamma - min).toFloat() / span)
+
+    fun toGamma(fraction: Float) = GammaBrightness(min + (fraction * span).roundToInt())
+
+    AngelSlider(
+        vertical = vertical,
+        value = value,
+        icon =
+            if (viewModel.autoMode) R.drawable.ic_qs_brightness_auto_on
+            else BrightnessSliderViewModel.getIconForPercentage(value.coerceIn(0f, 1f) * 100f),
+        description = stringResource(R.string.accessibility_brightness),
+        pigment = AngelPigments.Naples,
+        onValueChange = {
+            if (restriction is PolicyRestriction.NoRestriction && !overridden) {
+                dragged = it
+                scope.launch { viewModel.onDrag(Drag.Dragging(toGamma(it))) }
+            }
+        },
+        onValueChangeFinished = {
+            val last = dragged
+            if (last != null) {
+                scope.launch {
+                    viewModel.onDrag(Drag.Stopped(toGamma(last)))
+                    dragged = null
+                }
+            } else if (overridden) {
+                viewModel.showToast(
+                    context,
+                    com.android.internal.R.string.brightness_unable_adjust_msg,
+                )
+            }
+            viewModel.emitBrightnessTouchForFalsing()
+        },
+        onTap = {
+            val current = restriction
+            if (current is PolicyRestriction.Restricted) {
+                viewModel.showPolicyRestrictionDialog(current)
+            } else {
+                viewModel.onIconClick()
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** Media volume. A tap mutes and restores it. */
+@Composable
+internal fun AngelVolume(vertical: Boolean, modifier: Modifier = Modifier) {
+    val volume = rememberMediaVolume()
+    AngelSlider(
+        vertical = vertical,
+        value = volume.fraction,
+        icon =
+            when {
+                volume.fraction <= 0f -> R.drawable.ic_volume_media_mute
+                volume.fraction < 0.5f -> R.drawable.ic_volume_media_low
+                else -> R.drawable.ic_volume_media
+            },
+        description = stringResource(R.string.stream_music),
+        pigment = AngelPigments.Sanguine,
+        onValueChange = volume::drag,
+        onValueChangeFinished = volume::settle,
+        onTap = volume::toggleMute,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun AngelSlider(
+    vertical: Boolean,
+    value: Float,
+    @DrawableRes icon: Int,
+    description: String,
+    pigment: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    onTap: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = AngelTheme.colors
+    val style = AngelTheme.style
+    val fill =
+        if (style[AngelOptions.TileColors] == TilePalette.COLORFUL) pigment else colors.accent
+    // The icon sits where the fill starts, so its color follows whether the fill covers it.
+    val covered = value > if (vertical) 0.14f else 0.09f
+    val ink = if (covered) contentColorOn(fill) else colors.textPrimary
+    val context = LocalContext.current
+    val glyph: @Composable (Modifier) -> Unit = { place ->
+        Image(
+            // Some of these icons are state lists, which painterResource does not support.
+            rememberDrawablePainter(remember(context, icon) { context.getDrawable(icon) }),
+            contentDescription = null,
+            modifier = place.size(26.dp),
+            colorFilter = ColorFilter.tint(ink),
+        )
+    }
+    val percent: @Composable (Modifier, Color) -> Unit = { place, color ->
+        if (style[AngelOptions.SliderPercent]) {
+            AngelText(
+                "${(value.coerceIn(0f, 1f) * 100).roundToInt()}",
+                place,
+                color = color,
+                size = 20.sp,
+                weight = FontWeight.Bold,
+                font = AngelTheme.type.display,
+            )
+        }
+    }
+    if (vertical) {
+        AngelPillar(
+            value,
+            onValueChange,
+            onValueChangeFinished,
+            onTap,
+            description,
+            pillarShape(),
+            modifier,
+            fill,
+        ) {
+            percent(
+                Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
+                if (value > 0.86f) contentColorOn(fill) else colors.textPrimary,
+            )
+            glyph(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp))
+        }
+    } else {
+        AngelBarSlider(
+            value,
+            onValueChange,
+            description,
+            modifier,
+            trackColor = colors.glass,
+            fillColor = fill,
+            shape =
+                when (style[AngelOptions.SliderForm]) {
+                    SliderShape.BLOCK -> RoundedCornerShape(AngelTheme.shapes.smallRadius)
+                    // An arch lying down would only look like a mistake.
+                    else -> RoundedCornerShape(50)
+                },
+            onTap = onTap,
+            onValueChangeFinished = onValueChangeFinished,
+        ) {
+            glyph(Modifier.align(Alignment.CenterStart).padding(start = 18.dp))
+            percent(
+                Modifier.align(Alignment.CenterEnd).padding(end = 20.dp),
+                if (value > 0.9f) contentColorOn(fill) else colors.textPrimary,
+            )
+        }
+    }
+}
+
+/** The form the user chose for upright sliders. */
+@Composable
+internal fun pillarShape(): Shape {
+    val block = AngelTheme.shapes.smallRadius
+    return when (AngelTheme.style[AngelOptions.SliderForm]) {
+        SliderShape.ARCH -> RoundedCornerShape(TopRound, TopRound, block, block)
+        SliderShape.CAPSULE -> RoundedCornerShape(50)
+        SliderShape.BLOCK -> RoundedCornerShape(block)
+    }
+}
+
+/** More than half of any slider's width, so the top corners meet in a semicircle. */
+private val TopRound = 200.dp
+
+@Stable
+private class MediaVolume(private val audio: AudioManager) {
+    private val min = audio.getStreamMinVolume(STREAM)
+    private val span = (audio.getStreamMaxVolume(STREAM) - min).coerceAtLeast(1)
+    private var dragging = false
+
+    var fraction by mutableFloatStateOf(read())
+        private set
+
+    fun refresh() {
+        if (!dragging) fraction = read()
+    }
+
+    fun drag(target: Float) {
+        dragging = true
+        // The bar follows the finger; the stream only has a few steps.
+        fraction = target
+        val step = min + (target * span).roundToInt()
+        if (step != audio.getStreamVolume(STREAM)) audio.setStreamVolume(STREAM, step, 0)
+    }
+
+    fun settle() {
+        dragging = false
+        refresh()
+    }
+
+    fun toggleMute() {
+        audio.adjustStreamVolume(STREAM, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+        refresh()
+    }
+
+    private fun read(): Float =
+        if (audio.isStreamMute(STREAM)) 0f
+        else (audio.getStreamVolume(STREAM) - min).toFloat() / span
+
+    private companion object {
+        const val STREAM = AudioManager.STREAM_MUSIC
+    }
+}
+
+@Composable
+private fun rememberMediaVolume(): MediaVolume {
+    val context = LocalContext.current.applicationContext
+    val volume = remember(context) { MediaVolume(context.getSystemService(AudioManager::class.java)!!) }
+    DisposableEffect(context, volume) {
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = volume.refresh()
+            }
+        val filter =
+            IntentFilter(AudioManager.VOLUME_CHANGED_ACTION).apply {
+                addAction(AudioManager.STREAM_MUTE_CHANGED_ACTION)
+            }
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        volume.refresh()
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    return volume
+}

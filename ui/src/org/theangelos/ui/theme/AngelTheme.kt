@@ -5,13 +5,9 @@
 
 package org.theangelos.ui.theme
 
-import android.content.Context
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -22,10 +18,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.theangelos.ui.settings.AngelAccent
+import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyle
+import org.theangelos.ui.settings.AngelTypeface
+import org.theangelos.ui.settings.LabelWeight
 import org.theangelos.ui.settings.rememberAngelStyle
 import org.theangelos.ui.shape.AngelContinuousShape
 
@@ -38,6 +40,8 @@ data class AngelColors(
     val textSecondary: Color,
     val accent: Color,
     val onAccent: Color,
+    /** Fill of glass that floats over an already blurred window. */
+    val glass: Color,
     val glassTint: Color,
     val glassTintLite: Color,
     val rimBright: Color,
@@ -57,20 +61,42 @@ class AngelShapes(percent: Int) {
 }
 
 /** Interruptible springs shared by every surface, so the system moves as one. */
-object AngelMotion {
+@Immutable
+class AngelMotion(speedPercent: Int, bouncePercent: Int) {
+    private val pace = (speedPercent / 100f).let { it * it }
+    private val damping = 1f - 0.6f * bouncePercent / 100f
+
     /** Finger-down response. */
-    fun <T> press(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 900f)
+    fun <T> press(): SpringSpec<T> = spring(damping, 900f * pace)
 
     /** State changes such as toggles. */
-    fun <T> state(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 420f)
+    fun <T> state(): SpringSpec<T> = spring((damping + 0.1f).coerceAtMost(1f), 420f * pace)
 
-    /** Panels and windows. */
-    fun <T> panel(): SpringSpec<T> = spring(dampingRatio = 0.88f, stiffness = 240f)
+    /** Things that travel, such as pages. They do not bounce. */
+    fun <T> settle(): SpringSpec<T> = spring(1f, 380f * pace)
+}
+
+/** Fonts and casing for the two roles text can have. */
+@Immutable
+class AngelType(style: AngelStyle) {
+    /** Titles and big numbers. */
+    val display: FontFamily = fontFamily(style[AngelOptions.DisplayFont])
+    val text: FontFamily = fontFamily(style[AngelOptions.TextFont])
+    val labelWeight = FontWeight(style[AngelOptions.Weight].value)
+    val capitals = style[AngelOptions.Capitals]
+}
+
+fun fontFamily(typeface: AngelTypeface): FontFamily {
+    val name = typeface.family ?: return FontFamily.Default
+    val device = DeviceFontFamilyName(name)
+    return FontFamily(LabelWeight.entries.map { Font(device, FontWeight(it.value)) })
 }
 
 private val LocalAngelColors = staticCompositionLocalOf<AngelColors> { error("No AngelTheme") }
 private val LocalAngelShapes = staticCompositionLocalOf { AngelShapes(100) }
+private val LocalAngelMotion = staticCompositionLocalOf { AngelMotion(100, 30) }
 private val LocalAngelStyle = staticCompositionLocalOf { AngelStyle() }
+private val LocalAngelType = staticCompositionLocalOf { AngelType(AngelStyle()) }
 
 object AngelTheme {
     val colors: AngelColors
@@ -79,90 +105,87 @@ object AngelTheme {
     val shapes: AngelShapes
         @Composable @ReadOnlyComposable get() = LocalAngelShapes.current
 
+    val motion: AngelMotion
+        @Composable @ReadOnlyComposable get() = LocalAngelMotion.current
+
     val style: AngelStyle
         @Composable @ReadOnlyComposable get() = LocalAngelStyle.current
+
+    val type: AngelType
+        @Composable @ReadOnlyComposable get() = LocalAngelType.current
 }
 
 @Composable
 fun AngelTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val style by rememberAngelStyle()
+    AngelTheme(style, dark, content)
+}
+
+@Composable
+fun AngelTheme(
+    style: AngelStyle,
+    dark: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     // Replaced whenever resources change, including a new wallpaper palette.
     val configuration = LocalConfiguration.current
     val colors =
-        remember(context, configuration, dark, style.accent) {
-            angelColors(dark, accentColor(context, style.accent, dark))
+        remember(context, configuration, dark, style) {
+            angelColors(dark, style.accentColor(context, dark), style)
         }
-    val shapes = remember(style.cornerPercent) { AngelShapes(style.cornerPercent) }
-    val material = remember(colors) { colors.toMaterial() }
+    val corners = style[AngelOptions.Corners]
+    val speed = style[AngelOptions.MotionSpeed]
+    val bounce = style[AngelOptions.MotionBounce]
 
-    MaterialTheme(colorScheme = material) {
-        CompositionLocalProvider(
-            LocalAngelColors provides colors,
-            LocalAngelShapes provides shapes,
-            LocalAngelStyle provides style,
-            content = content,
-        )
-    }
+    CompositionLocalProvider(
+        LocalAngelColors provides colors,
+        LocalAngelShapes provides remember(corners) { AngelShapes(corners) },
+        LocalAngelMotion provides remember(speed, bounce) { AngelMotion(speed, bounce) },
+        LocalAngelStyle provides style,
+        LocalAngelType provides remember(style) { AngelType(style) },
+        content = content,
+    )
 }
 
-fun accentColor(context: Context, accent: AngelAccent, dark: Boolean): Color =
-    when (accent) {
-        AngelAccent.WALLPAPER ->
-            Color(
-                context.getColor(
-                    if (dark) android.R.color.system_accent1_300
-                    else android.R.color.system_accent1_600
-                )
-            )
-        AngelAccent.AZURE -> if (dark) Color(0xFF4C93FF) else Color(0xFF1F6FEB)
-        AngelAccent.MINT -> if (dark) Color(0xFF3CCB9B) else Color(0xFF0B8563)
-        AngelAccent.CORAL -> if (dark) Color(0xFFFF7A66) else Color(0xFFCF3F2B)
-        AngelAccent.VIOLET -> if (dark) Color(0xFFA48BFF) else Color(0xFF6B4DE0)
-        AngelAccent.AMBER -> if (dark) Color(0xFFFFB545) else Color(0xFF9A6200)
-    }
-
-private fun angelColors(dark: Boolean, accent: Color): AngelColors =
-    if (dark) {
+private fun angelColors(dark: Boolean, accent: Color, style: AngelStyle): AngelColors {
+    val ground = style[AngelOptions.GroundTone]
+    val opacity = style[AngelOptions.Opacity] / 100f
+    val rim = style[AngelOptions.Rim] / 100f
+    fun tone(lightness: Float) = Color.hsl(ground.toneHue, ground.toneSaturation, lightness)
+    // Light falls warm on a painting, never pure white.
+    fun rimColor(alpha: Float) = Color(0xFFFFF3D6).copy(alpha = (alpha * rim).coerceAtMost(1f))
+    return if (dark) {
         AngelColors(
-            canvas = Color(0xFF07080A),
-            card = Color(0xFF1A1C20),
-            control = Color(0xFF2A2D33),
-            textPrimary = Color(0xFFF2F4F7),
-            textSecondary = Color(0xFFA2A8B3),
+            canvas = tone(0.075f),
+            card = tone(0.125f),
+            control = tone(0.20f),
+            textPrimary = AngelPigments.Chalk,
+            textSecondary = Color(0xFFB4AD95),
             accent = accent,
-            onAccent = Color(0xFF07080A),
-            glassTint = Color(0x661A1C20),
-            glassTintLite = Color(0xD91A1C20),
-            rimBright = Color(0x59FFFFFF),
-            rimDim = Color(0x0FFFFFFF),
+            onAccent = contentColorOn(accent),
+            glass = tone(0.20f).copy(alpha = opacity),
+            glassTint = tone(0.12f).copy(alpha = 0.40f),
+            glassTintLite = tone(0.12f).copy(alpha = 0.85f),
+            rimBright = rimColor(0.35f),
+            rimDim = rimColor(0.06f),
             isDark = true,
         )
     } else {
         AngelColors(
-            canvas = Color(0xFFF1F3F6),
-            card = Color(0xFFFFFFFF),
-            control = Color(0xFFE3E7ED),
-            textPrimary = Color(0xFF111317),
-            textSecondary = Color(0xFF5C636F),
+            canvas = tone(0.90f),
+            card = tone(0.955f),
+            control = tone(0.83f),
+            textPrimary = AngelPigments.Ink,
+            textSecondary = Color(0xFF5B5643),
             accent = accent,
-            onAccent = Color(0xFFFFFFFF),
-            glassTint = Color(0x73FFFFFF),
-            glassTintLite = Color(0xE6FFFFFF),
-            rimBright = Color(0xE6FFFFFF),
-            rimDim = Color(0x33FFFFFF),
+            onAccent = contentColorOn(accent),
+            glass = tone(0.96f).copy(alpha = opacity),
+            glassTint = tone(0.96f).copy(alpha = 0.45f),
+            glassTintLite = tone(0.96f).copy(alpha = 0.90f),
+            rimBright = rimColor(0.90f),
+            rimDim = rimColor(0.20f),
             isDark = false,
         )
     }
-
-private fun AngelColors.toMaterial() =
-    (if (isDark) darkColorScheme() else lightColorScheme()).copy(
-        primary = accent,
-        onPrimary = onAccent,
-        background = canvas,
-        onBackground = textPrimary,
-        surface = card,
-        onSurface = textPrimary,
-        surfaceVariant = control,
-        onSurfaceVariant = textSecondary,
-    )
+}

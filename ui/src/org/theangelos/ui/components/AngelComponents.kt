@@ -5,11 +5,9 @@
 
 package org.theangelos.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,40 +16,78 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.theangelos.ui.glass.AngelBackdrop
 import org.theangelos.ui.glass.angelGlass
-import org.theangelos.ui.theme.AngelMotion
+import org.theangelos.ui.glass.angelSurface
+import org.theangelos.ui.material.angelPainted
+import org.theangelos.ui.material.rememberAngelPaint
+import org.theangelos.ui.shape.AngelCapsule
 import org.theangelos.ui.theme.AngelTheme
+
+@Composable
+fun AngelText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = AngelTheme.colors.textPrimary,
+    size: TextUnit = 15.sp,
+    weight: FontWeight = FontWeight.Normal,
+    align: TextAlign = TextAlign.Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    font: FontFamily = AngelTheme.type.text,
+) {
+    BasicText(
+        text,
+        modifier,
+        TextStyle(
+            color = color,
+            fontSize = size,
+            fontWeight = weight,
+            fontFamily = font,
+            lineHeight = size * 1.3f,
+            textAlign = align,
+        ),
+        overflow = TextOverflow.Ellipsis,
+        maxLines = maxLines,
+    )
+}
 
 @Composable
 fun AngelGlassSurface(
@@ -68,45 +104,11 @@ fun AngelCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
     Column(
         modifier
             .fillMaxWidth()
-            .clip(AngelTheme.shapes.large)
-            .background(AngelTheme.colors.card)
+            .angelSurface(AngelTheme.shapes.large, AngelTheme.colors.card)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
-}
-
-/** Control centre tile: a label and its state, filled with the accent while on. */
-@Composable
-fun AngelToggleTile(
-    label: String,
-    state: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AngelTheme.colors
-    val source = remember { MutableInteractionSource() }
-    val fill by
-        animateColorAsState(
-            if (checked) colors.accent else colors.control,
-            AngelMotion.state(),
-            label = "tileFill",
-        )
-    val ink = if (checked) colors.onAccent else colors.textPrimary
-    Column(
-        modifier
-            .pressScale(source)
-            .clip(AngelTheme.shapes.medium)
-            .drawBehind { drawRect(fill) }
-            .toggleable(checked, source, null, role = Role.Switch, onValueChange = onCheckedChange)
-            .heightIn(min = 72.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(state, color = ink, fontSize = 13.sp)
-    }
 }
 
 /** One option of a mutually exclusive set. */
@@ -116,70 +118,129 @@ fun AngelChoice(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    font: FontFamily = AngelTheme.type.text,
 ) {
     val colors = AngelTheme.colors
+    val paint = rememberAngelPaint(colors.accent)
     val source = remember { MutableInteractionSource() }
-    val fill by
-        animateColorAsState(
-            if (selected) colors.accent else colors.control,
-            AngelMotion.state(),
-            label = "choiceFill",
+    val on by
+        animateFloatAsState(
+            if (selected) 1f else 0f,
+            AngelTheme.motion.state(),
+            label = "choice",
         )
     Box(
         modifier
             .pressScale(source)
-            .clip(AngelTheme.shapes.small)
-            .drawBehind { drawRect(fill) }
+            .angelSurface(AngelTheme.shapes.small, colors.control)
+            .angelPainted(AngelTheme.shapes.small, paint, idle = false) { on }
             .selectable(selected, source, null, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        AngelText(
             label,
-            color = if (selected) colors.onAccent else colors.textPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            color = if (selected) paint.ink else colors.textPrimary,
+            size = 15.sp,
+            weight = FontWeight.Medium,
+            align = TextAlign.Center,
+            maxLines = 1,
+            font = font,
         )
     }
 }
 
-/** Thick slider whose whole body is the track, as in brightness and volume. */
+@Composable
+fun AngelButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val paint = rememberAngelPaint(AngelTheme.colors.accent)
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .pressScale(source)
+            .angelPainted(AngelTheme.shapes.medium, paint) { 1f }
+            .selectable(false, source, null, role = Role.Button, onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AngelText(
+            label,
+            color = paint.ink,
+            size = 15.sp,
+            weight = FontWeight.SemiBold,
+            align = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun AngelSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AngelTheme.colors
+    val source = remember { MutableInteractionSource() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val on by
+        animateFloatAsState(if (checked) 1f else 0f, AngelTheme.motion.state(), label = "switch")
+    Box(
+        modifier
+            .semantics { contentDescription = description }
+            .toggleable(checked, source, null, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 9.dp)
+            .size(54.dp, 30.dp)
+            .angelSurface(AngelCapsule) {
+                SolidColor(lerp(colors.control, colors.accent, on.coerceIn(0f, 1f)))
+            }
+            .drawBehind {
+                val r = size.height / 2
+                val travel = size.width - 2 * r
+                val at = r + travel * if (rtl) 1f - on else on
+                drawCircle(Color.White, r - 3.dp.toPx(), Offset(at, r))
+            }
+    )
+}
+
+/** Thick slider whose whole body is the track. */
 @Composable
 fun AngelBarSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     description: String,
     modifier: Modifier = Modifier,
-    height: Dp = 52.dp,
+    trackColor: Color = AngelTheme.colors.control,
+    fillColor: Color = AngelTheme.colors.accent,
+    shape: Shape = RoundedCornerShape(AngelTheme.shapes.mediumRadius),
+    onTap: (() -> Unit)? = null,
     onValueChangeFinished: () -> Unit = {},
+    content: @Composable BoxScope.() -> Unit = {},
 ) {
-    val colors = AngelTheme.colors
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
+    val tapped by rememberUpdatedState(onTap)
     val current by rememberUpdatedState(value)
 
     Box(
         modifier
             .fillMaxWidth()
-            .height(height)
-            .semantics {
-                contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
-                setProgress { target ->
-                    change(target.coerceIn(0f, 1f))
-                    finished()
-                    true
-                }
-            }
-            .clip(AngelTheme.shapes.medium)
-            .background(colors.control)
+            .heightIn(min = 48.dp)
+            .sliderSemantics(value, description, { change(it) }, { finished() })
+            .angelGauge(shape, vertical = false, trackColor, fillColor) { current }
             .pointerInput(rtl) {
                 detectTapGestures { tap ->
-                    val fraction = (tap.x / size.width).coerceIn(0f, 1f)
-                    change(if (rtl) 1f - fraction else fraction)
-                    finished()
+                    val action = tapped
+                    if (action != null) {
+                        action()
+                    } else {
+                        val fraction = (tap.x / size.width).coerceIn(0f, 1f)
+                        change(if (rtl) 1f - fraction else fraction)
+                        finished()
+                    }
                 }
             }
             .pointerInput(rtl) {
@@ -193,25 +254,33 @@ fun AngelBarSlider(
                     dragged = (dragged + (if (rtl) -delta else delta) / size.width).coerceIn(0f, 1f)
                     change(dragged)
                 }
-            }
-            .drawBehind {
-                val filled = size.width * value.coerceIn(0f, 1f)
-                drawRect(
-                    colors.accent,
-                    topLeft = Offset(if (rtl) size.width - filled else 0f, 0f),
-                    size = Size(filled, size.height),
-                )
-            }
+            },
+        content = content,
     )
 }
 
+internal fun Modifier.sliderSemantics(
+    value: Float,
+    description: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) = semantics {
+    contentDescription = description
+    progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+    setProgress { target ->
+        onValueChange(target.coerceIn(0f, 1f))
+        onValueChangeFinished()
+        true
+    }
+}
+
 @Composable
-private fun Modifier.pressScale(source: MutableInteractionSource): Modifier {
+internal fun Modifier.pressScale(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
-    val scale by
-        animateFloatAsState(if (pressed) 0.96f else 1f, AngelMotion.press(), label = "press")
+    val scale =
+        animateFloatAsState(if (pressed) 0.92f else 1f, AngelTheme.motion.press(), label = "press")
     return graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        scaleX = scale.value
+        scaleY = scale.value
     }
 }
