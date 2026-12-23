@@ -6,6 +6,7 @@
 package org.theangelos.ui.settings
 
 import java.math.BigInteger
+import org.theangelos.ui.settings.AngelOption.Book
 import org.theangelos.ui.settings.AngelOption.Choice
 import org.theangelos.ui.settings.AngelOption.Order
 import org.theangelos.ui.settings.AngelOption.Range
@@ -37,6 +38,22 @@ enum class Pigment {
     CUSTOM,
 }
 
+/** The paint of one single thing, when it does not follow the rest. */
+enum class PartInk {
+    /** Whatever the palette of the panel gives it. */
+    OWN,
+    OCHRE,
+    SANGUINE,
+    VERDIGRIS,
+    LAPIS,
+    MALACHITE,
+    MADDER,
+    NAPLES,
+    BONE,
+    LISA,
+    UMBER,
+}
+
 /** The primed canvas everything is painted on: hue and saturation of the neutral colors. */
 enum class Ground(val toneHue: Float, val toneSaturation: Float) {
     OLIVE(68f, 0.26f),
@@ -44,6 +61,8 @@ enum class Ground(val toneHue: Float, val toneSaturation: Float) {
     SLATE(206f, 0.15f),
     WINE(345f, 0.26f),
     INK(0f, 0f),
+    /** Clear glass. Text on it is pure white or black, without the warmth of the others. */
+    CRYSTAL(240f, 0.04f),
 }
 
 /** Material You recipes Android can derive a palette with. Names are the platform's own. */
@@ -68,6 +87,7 @@ enum class AngelTypeface(val family: String?) {
     POSTER("angel-poster"),
     PIXEL("angel-pixel"),
     OUTFIT("angel-outfit"),
+    INTER("angel-inter"),
 }
 
 enum class LabelWeight(val value: Int) {
@@ -111,6 +131,8 @@ enum class TilePalette {
     COLORFUL,
     /** Each tile has its own pigment, drawn towards the accent. */
     HARMONY,
+    /** Bright signal colors, on white discs in the grid. */
+    SIGNAL,
 }
 
 enum class SliderLayout {
@@ -133,6 +155,7 @@ enum class LockInk {
     NAPLES,
     LISA,
     SANGUINE,
+    WHITE,
 }
 
 enum class MediaPigment {
@@ -146,6 +169,38 @@ enum class ConnectionLayout {
     PLAQUES,
     /** Four small tiles. */
     MEDALLIONS,
+}
+
+/** What touching a plaque does. */
+enum class PlaqueTap {
+    /** Opens the list of networks or devices. The icon is what switches it on and off. */
+    MENU,
+    SWITCH,
+}
+
+/** How the control centre is put together. */
+enum class ControlLayout {
+    /** Blocks one above the other, with names, as in Lisa Theme. */
+    STACK,
+    /** Modules of one, two or four cells on a grid of four columns, as in iOS 27 Theme. */
+    GRID,
+}
+
+/** How much room the connections take in the grid. */
+enum class LinkSize {
+    /** A single module, two cells wide. */
+    SMALL,
+    /** One pill for each, with its name. */
+    PILLS,
+    /** Cards for the ones used most and long pills for the rest. */
+    LARGE,
+}
+
+enum class SwitchForm {
+    /** A frame that fills with paint. */
+    FRAME,
+    /** A long white thumb on a green track. */
+    PILL,
 }
 
 enum class ControlModule {
@@ -208,6 +263,8 @@ object AngelOptions {
     val Veil = Range("material.veil", 62, 0..100, tasteful = 45..85)
     val Opacity = Range("material.opacity", 72, 10..100, tasteful = 45..95)
     val Grain = Range("material.grain", 70, 0..100, tasteful = 30..100)
+    val StrokeSize = Range("material.stroke", 100, 40..250, step = 5, tasteful = 60..180)
+    val StrokeAngle = Range("material.angle", 0, 0..175, step = 5)
     val Rim = Range("material.rim", 0, 0..200, step = 5, tasteful = 0..120)
     val Tier = Choice("material.tier", GlassTier.FROSTED, GlassTier.entries)
 
@@ -229,23 +286,33 @@ object AngelOptions {
     // Shape and motion
     val Corners = Range("shape.corners", 100, 0..150, tasteful = 30..150)
     val DialogCorners = Range("shape.dialogs", 28, 0..48, tasteful = 8..40)
+    val MenuCorners = Range("shape.menus", 14, 0..28)
+    val SwitchCorners = Range("shape.switches", 8, 0..14)
+    val SwitchStyle = Choice("shape.switch_form", SwitchForm.FRAME, SwitchForm.entries)
     val Icons = Choice("shape.icons", IconMask.SQUIRCLE, IconMask.entries)
     val IconOil = Range("shape.icon_oil", 60, 0..100, step = 5)
     val MotionSpeed = Range("motion.speed", 100, 50..200, step = 5, tasteful = 80..140)
     val MotionBounce = Range("motion.bounce", 30, 0..100, step = 5, tasteful = 0..70)
+    val MotionPress = Range("motion.press", 8, 0..25, tasteful = 3..15)
     val SystemPace = Range("motion.system", 100, 50..200, step = 25).pinned()
     val Haptics = Toggle("motion.haptics", true).pinned()
 
     // Control centre
     val ControlEnabled = Toggle("control.enabled", true).pinned()
+    val Layout = Choice("control.layout", ControlLayout.STACK, ControlLayout.entries).pinned()
+    val Links = Choice("control.links", LinkSize.SMALL, LinkSize.entries).pinned()
     val ControlOrder = Order("control.order", ControlModule.entries)
     val Connections =
         Choice("control.connections", ConnectionLayout.PLAQUES, ConnectionLayout.entries)
+    val PlaqueTouch = Choice("control.plaque_tap", PlaqueTap.MENU, PlaqueTap.entries).pinned()
     val ControlSliders = Choice("control.sliders", SliderLayout.PILLARS, SliderLayout.entries)
     val SliderForm = Choice("control.slider_shape", SliderShape.ARCH, SliderShape.entries)
+    val InkBrightness = Choice("control.ink_brightness", PartInk.OWN, PartInk.entries).pinned()
+    val InkVolume = Choice("control.ink_volume", PartInk.OWN, PartInk.entries).pinned()
     val SliderPercent = Toggle("control.slider_percent", false)
     val ControlMirrored = Toggle("control.mirrored", false)
     val ControlVolume = Toggle("control.volume", true).pinned()
+    val ControlHeight = Range("control.height", 176, 120..280, step = 4, tasteful = 152..216)
     val ControlGap = Range("control.gap", 12, 4..24, tasteful = 8..18)
     val ControlMargin = Range("control.margin", 16, 6..36, tasteful = 12..24)
     val ControlMascot = Toggle("control.mascot", true).pinned()
@@ -257,11 +324,16 @@ object AngelOptions {
     val TileForm = Choice("tile.shape", TileShape.CIRCLE, TileShape.entries)
     val TileStyle = Choice("tile.fill", TileFill.OIL, TileFill.entries)
     val TileOff = Choice("tile.idle", TileIdle.FILLED, TileIdle.entries)
+    val TileLine = Range("tile.line", 2, 1..6, tasteful = 1..4)
+    val TileTilt = Range("tile.tilt", 0, 0..14, tasteful = 0..4)
     val TileColors = Choice("tile.palette", TilePalette.COLORFUL, TilePalette.entries)
     val TileSize = Range("tile.size", 78, 60..100, tasteful = 68..95)
     val TileIcon = Range("tile.icon", 40, 25..65, tasteful = 34..52)
     val TileLabels = Toggle("tile.labels", true).pinned()
     val TileLabelSize = Range("tile.label_size", 13, 9..18).pinned()
+
+    /** A [TileTouch] for each tile the user painted on its own, by its spec. */
+    val TileTouches = Book("tile.touches").pinned()
 
     // Notifications and volume
     val NotificationCorners = Range("notification.corners", 20, 0..40)
@@ -307,14 +379,14 @@ object AngelOptions {
     val all: List<AngelOption<*>> =
         listOf(
             Accent, Hue, Saturation, GroundTone, SystemTint, Palette,
-            Blur, Veil, Opacity, Grain, Rim, Tier,
+            Blur, Veil, Opacity, Grain, StrokeSize, StrokeAngle, Rim, Tier,
             DisplayFont, TextFont, LockFont, SystemFont, Weight, Capitals,
-            Corners, DialogCorners, Icons, IconOil, MotionSpeed, MotionBounce, SystemPace, Haptics,
-            ControlEnabled, ControlOrder, Connections, ControlSliders, SliderForm, SliderPercent,
-            ControlMirrored, ControlVolume, ControlGap, ControlMargin, ControlMascot,
+            Corners, DialogCorners, MenuCorners, SwitchCorners, SwitchStyle, Icons, IconOil, MotionSpeed, MotionBounce, MotionPress, SystemPace, Haptics,
+            ControlEnabled, Layout, Links, ControlOrder, Connections, PlaqueTouch, ControlSliders, SliderForm, InkBrightness, InkVolume, SliderPercent,
+            ControlMirrored, ControlVolume, ControlHeight, ControlGap, ControlMargin, ControlMascot,
             ControlRemarks,
-            TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileColors, TileSize,
-            TileIcon, TileLabels, TileLabelSize,
+            TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileLine, TileTilt, TileColors, TileSize,
+            TileIcon, TileLabels, TileLabelSize, TileTouches,
             NotificationCorners, NotificationGap, NotificationOpacity, NotificationText, MediaCorners,
             MediaColors, HomeIcons, HomeNames, LockColor, LockBig,
             LockDepth, LockMedia, ChargeScene,

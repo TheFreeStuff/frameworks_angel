@@ -30,10 +30,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,7 +61,9 @@ import org.theangelos.ui.glass.angelGlass
 import org.theangelos.ui.glass.angelSurface
 import org.theangelos.ui.material.angelPainted
 import org.theangelos.ui.material.rememberAngelPaint
-import org.theangelos.ui.shape.AngelCapsule
+import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.SwitchForm
+import org.theangelos.ui.theme.AngelSignals
 import org.theangelos.ui.theme.AngelTheme
 
 @Composable
@@ -183,6 +187,8 @@ fun AngelSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = AngelTheme.colors
+    val corners = AngelTheme.style[AngelOptions.SwitchCorners]
+    val pill = AngelTheme.style[AngelOptions.SwitchStyle] == SwitchForm.PILL
     val source = remember { MutableInteractionSource() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val on by
@@ -192,15 +198,47 @@ fun AngelSwitch(
             .semantics { contentDescription = description }
             .toggleable(checked, source, null, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 9.dp)
-            .size(54.dp, 30.dp)
-            .angelSurface(AngelCapsule) {
-                SolidColor(lerp(colors.control, colors.accent, on.coerceIn(0f, 1f)))
-            }
+            .size(if (pill) 62.dp else 54.dp, if (pill) 28.dp else 30.dp)
             .drawBehind {
-                val r = size.height / 2
-                val travel = size.width - 2 * r
-                val at = r + travel * if (rtl) 1f - on else on
-                drawCircle(Color.White, r - 3.dp.toPx(), Offset(at, r))
+                // The same frame that fills with paint in the menus of SystemUI.
+                val full = on.coerceIn(0f, 1f)
+                if (pill) {
+                    val inset = 3.dp.toPx()
+                    val width = 30.dp.toPx()
+                    drawRoundRect(
+                        lerp(colors.textPrimary.copy(alpha = 0.18f), AngelSignals.Green, full),
+                        cornerRadius = CornerRadius(size.height / 2),
+                    )
+                    val at = (size.width - 2 * inset - width) * if (rtl) 1f - on else on
+                    drawRoundRect(
+                        Color.White,
+                        Offset(inset + at, inset),
+                        Size(width, size.height - 2 * inset),
+                        CornerRadius(size.height / 2),
+                    )
+                    return@drawBehind
+                }
+                val corner = CornerRadius(corners.dp.toPx())
+                val rim = 1.5.dp.toPx()
+                drawRoundRect(colors.accent.copy(alpha = full), cornerRadius = corner)
+                drawRoundRect(
+                    colors.textSecondary.copy(alpha = 1f - full),
+                    Offset(rim / 2, rim / 2),
+                    Size(size.width - rim, size.height - rim),
+                    corner,
+                    Stroke(rim),
+                )
+                val margin = 6.dp.toPx()
+                val side = size.height - 2 * margin
+                val width = side * (0.36f + 0.64f * full)
+                val travel = size.width - 2 * margin - width
+                val left = margin + travel * if (rtl) 1f - on else on
+                drawRoundRect(
+                    lerp(colors.textSecondary, colors.onAccent, full),
+                    Offset(left, margin),
+                    Size(width, side),
+                    CornerRadius((corners - 5).coerceAtLeast(0).dp.toPx()),
+                )
             }
     )
 }
@@ -277,8 +315,13 @@ internal fun Modifier.sliderSemantics(
 @Composable
 internal fun Modifier.pressScale(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
+    val depth = AngelTheme.style[AngelOptions.MotionPress] / 100f
     val scale =
-        animateFloatAsState(if (pressed) 0.92f else 1f, AngelTheme.motion.press(), label = "press")
+        animateFloatAsState(
+            if (pressed) 1f - depth else 1f,
+            AngelTheme.motion.press(),
+            label = "press",
+        )
     return graphicsLayer {
         scaleX = scale.value
         scaleY = scale.value

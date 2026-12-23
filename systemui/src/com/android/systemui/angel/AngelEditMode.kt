@@ -63,6 +63,7 @@ import org.theangelos.ui.components.AngelText
 import org.theangelos.ui.components.AngelTile
 import org.theangelos.ui.components.AngelTileState
 import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.touchOf
 import org.theangelos.ui.theme.AngelPigments
 import org.theangelos.ui.theme.AngelTheme
 
@@ -310,6 +311,8 @@ private fun EditTile(
     modifier: Modifier,
 ) {
     val name = tile.label.text
+    val spec = tile.tileSpec.spec
+    val touch = AngelTheme.style.touchOf(spec)
     val state =
         AngelTileState(
             label = name,
@@ -319,9 +322,11 @@ private fun EditTile(
             active = tile.isCurrent,
             enabled = true,
             toggle = false,
-            pigment = tilePigment(tile.tileSpec.spec),
+            pigment = AngelPigments.ofTile(spec),
             onClick = {},
             onLongClick = null,
+            ink = touch.ink,
+            form = touch.form,
         )
     Box(
         modifier.clearAndSetSemantics {

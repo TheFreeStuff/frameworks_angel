@@ -63,4 +63,11 @@
         <item>Hora del clarinete.</item>
         <item>A este panel le va el silencio.</item>
     </string-array>
+    <string name="angel_not_playing">Sin reproducción</string>
+    <string name="angel_add_control">Añadir un control</string>
+    <string name="angel_resize_links">Cambiar el tamaño de las conexiones</string>
+    <string name="angel_remove">Quitar</string>
+    <string name="angel_page_favorites">Favoritos</string>
+    <string name="angel_page_player">Música</string>
+    <string name="angel_page_links">Conexiones</string>
 </resources>

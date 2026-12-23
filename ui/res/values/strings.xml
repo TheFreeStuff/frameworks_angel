@@ -63,4 +63,11 @@
         <item>Clarinet time.</item>
         <item>Silence suits this panel.</item>
     </string-array>
+    <string name="angel_not_playing">Not Playing</string>
+    <string name="angel_add_control">Add a Control</string>
+    <string name="angel_resize_links">Resize connections</string>
+    <string name="angel_remove">Remove</string>
+    <string name="angel_page_favorites">Favorites</string>
+    <string name="angel_page_player">Music</string>
+    <string name="angel_page_links">Connections</string>
 </resources>

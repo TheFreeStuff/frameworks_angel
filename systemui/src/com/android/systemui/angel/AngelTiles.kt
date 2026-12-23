@@ -12,11 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.android.compose.animation.scene.ContentScope
+import com.android.systemui.animation.Expandable
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.SmallTileContent
 import com.android.systemui.qs.panels.ui.viewmodel.IconProvider
@@ -31,18 +32,25 @@ import org.theangelos.ui.components.AngelPlaque
 import org.theangelos.ui.components.AngelTile
 import org.theangelos.ui.components.AngelTileState
 import org.theangelos.ui.settings.AngelOptions
-import org.theangelos.ui.theme.AngelPigments
+import org.theangelos.ui.settings.PlaqueTap
+import org.theangelos.ui.settings.touchOf
+import org.theangelos.ui.theme.tilePigment
 import org.theangelos.ui.theme.AngelTheme
 
 /** Runs [content] with a live view of [tile], as a state and an icon that Angel buttons take. */
 @Composable
-private fun TileContent(
+internal fun TileContent(
     tile: TileViewModel,
+    wide: Boolean,
     content: @Composable (AngelTileState, AngelIcon) -> Unit,
 ) {
     val view = LocalView.current
     val resources = LocalContext.current.resources
-    val haptics = AngelTheme.style[AngelOptions.Haptics]
+    val style = AngelTheme.style
+    val haptics = style[AngelOptions.Haptics]
+    val touch = remember(style, tile.spec) { style.touchOf(tile.spec.spec) }
+    // Menus and pages grow out of this. It must have a source, or opening them is a crash.
+    val expandable = remember { Expandable() }
     val ui by
         produceState(tile.currentState.toUiState(resources), tile, resources) {
             tile.state.collect { value = it.toUiState(resources) }
@@ -51,6 +59,12 @@ private fun TileContent(
         produceState(tile.currentState.toIconProvider(), tile) {
             tile.state.collect { value = it.toIconProvider() }
         }
+    // Some tiles both switch and open something.
+    val dual = ui.handlesToggleClick && ui.handlesMainClick
+    val opens = wide && dual && style[AngelOptions.PlaqueTouch] == PlaqueTap.MENU
+    fun buzz() {
+        if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+    }
     content(
         AngelTileState(
             label = ui.label,
@@ -62,19 +76,31 @@ private fun TileContent(
             toggle = ui.isToggleable,
             pigment = tilePigment(tile.spec.spec),
             onClick = {
-                if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                if (ui.handlesToggleClick) tile.toggleClick() else tile.mainClick(tile.expandable)
+                buzz()
+                if (ui.handlesToggleClick) tile.toggleClick() else tile.mainClick(expandable)
             },
-            // Holding opens the detail dialog when there is one, or else the settings page.
+            // Holding opens the menu if nothing else does, or else the settings page.
             onLongClick =
                 {
-                        if (ui.handlesToggleClick && ui.handlesMainClick) {
-                            tile.mainClick(tile.expandable)
+                        if (dual && !opens) {
+                            tile.mainClick(expandable)
                         } else {
-                            tile.settingsClick(tile.expandable)
+                            tile.settingsClick(expandable)
                         }
                     }
-                    .takeIf { ui.handlesToggleClick || ui.handlesSettingsClick },
+                    .takeIf { (dual && !opens) || ui.handlesSettingsClick },
+            onOpen =
+                {
+                        buzz()
+                        tile.mainClick(expandable)
+                    }
+                    .takeIf { opens },
+            ink = touch.ink,
+            form = touch.form,
+            seed = tile.spec.spec.hashCode(),
+            frame = { shape, color, modifier, body ->
+                AngelExpandable(expandable, shape, color, modifier, body)
+            },
         )
     ) { tint, modifier ->
         SmallTileContent(iconProvider = { resolve(icon) }, color = tint, modifier = modifier)
@@ -92,7 +118,9 @@ internal fun ContentScope.AngelQsTile(
     showLabel: Boolean = AngelTheme.style[AngelOptions.TileLabels],
 ) {
     Element(tile.spec.toElementKey(), modifier) {
-        TileContent(tile) { state, icon -> AngelTile(state, showLabel = showLabel, icon = icon) }
+        TileContent(tile, wide = false) { state, icon ->
+            AngelTile(state, showLabel = showLabel, icon = icon)
+        }
     }
 }
 
@@ -100,7 +128,9 @@ internal fun ContentScope.AngelQsTile(
 @Composable
 internal fun ContentScope.AngelQsPlaque(tile: TileViewModel, modifier: Modifier = Modifier) {
     Element(tile.spec.toElementKey(), modifier) {
-        TileContent(tile) { state, icon -> AngelPlaque(state, Modifier.fillMaxSize(), icon) }
+        TileContent(tile, wide = true) { state, icon ->
+            AngelPlaque(state, Modifier.fillMaxSize(), icon)
+        }
     }
 }
 
@@ -109,27 +139,4 @@ private fun Context.resolve(provider: IconProvider): Icon =
         null -> Icon.Resource(R.drawable.ic_error_outline, null)
         is QSTileImpl.ResourceIcon -> Icon.Resource(icon.resId, null)
         else -> Icon.Loaded(icon.getDrawable(this), null)
-    }
-
-internal fun tilePigment(spec: String): Color =
-    when (spec) {
-        "wifi",
-        "internet" -> AngelPigments.Lapis
-        "bt" -> AngelPigments.Verdigris
-        "cell" -> AngelPigments.Malachite
-        "airplane" -> AngelPigments.Ochre
-        "hotspot" -> AngelPigments.Lisa
-        "flashlight" -> AngelPigments.Naples
-        "dnd",
-        "modes_dnd" -> AngelPigments.Madder
-        "battery",
-        "saver" -> AngelPigments.Malachite
-        "location" -> AngelPigments.Sanguine
-        "night" -> AngelPigments.Umber
-        "screenrecord" -> AngelPigments.Sanguine
-        "rotation" -> AngelPigments.Bone
-        "cast" -> AngelPigments.Lapis
-        "alarm" -> AngelPigments.Ochre
-        // Other tiles, including those of apps, get a stable pigment of their own.
-        else -> AngelPigments.pick(spec.hashCode())
     }

@@ -62,6 +62,7 @@ import org.theangelos.ui.glass.angelSurface
 import org.theangelos.ui.mascot.AngelMascot
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.ConnectionLayout
+import org.theangelos.ui.settings.ControlLayout
 import org.theangelos.ui.settings.ControlModule
 import org.theangelos.ui.settings.SliderLayout
 import org.theangelos.ui.settings.rememberAngelStyle
@@ -85,6 +86,11 @@ fun ContentScope.AngelCompactControls(
 ) {
     AngelTheme {
         val style = AngelTheme.style
+        if (style[AngelOptions.Layout] == ControlLayout.GRID) {
+            // Notifications come alone here. The controls have the whole panel for themselves.
+            Column(modifier.padding(top = 8.dp)) { media() }
+            return@AngelTheme
+        }
         val all = viewModel.containerViewModel.tileGridViewModel.tileViewModels
         val columns = style[AngelOptions.TileColumns]
         val tiles = all.take(columns * style[AngelOptions.TileRowsCompact])
@@ -110,6 +116,10 @@ fun ContentScope.AngelControlCenter(
 ) {
     AngelTheme {
         val style = AngelTheme.style
+        if (style[AngelOptions.Layout] == ControlLayout.GRID) {
+            AngelGridCenter(viewModel, listening, modifier)
+            return@AngelTheme
+        }
         val tiles = viewModel.containerViewModel.tileGridViewModel.tileViewModels
         val plaques = style[AngelOptions.Connections] == ConnectionLayout.PLAQUES
         val connections = remember(tiles, plaques) { pickConnections(tiles, if (plaques) 2 else 4) }
@@ -146,7 +156,7 @@ private fun ContentScope.Controls(
     val plaques = style[AngelOptions.Connections] == ConnectionLayout.PLAQUES
 
     if (pillars && (brightness || volume)) {
-        Row(Modifier.fillMaxWidth().height(PillarHeight), gap) {
+        Row(Modifier.fillMaxWidth().height(style[AngelOptions.ControlHeight].dp), gap) {
             val links: @Composable RowScope.() -> Unit = {
                 // Wider than the sliders: names need the room, and even halves look stiff.
                 val slot = Modifier.weight(if (brightness && volume) 1.22f else 2.2f)
@@ -207,7 +217,6 @@ private fun ContentScope.Controls(
     }
 }
 
-private val PillarHeight = 176.dp
 private val PlaqueHeight = 76.dp
 
 @Composable
@@ -277,12 +286,14 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
     val settings by footer.settings.collectAsStateWithLifecycle(null)
 
     AngelTheme {
+        // The grid has its own buttons on top, so only what must be told is left here.
+        val grid = AngelTheme.style[AngelOptions.Layout] == ControlLayout.GRID
         Row(
             modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
-            if (AngelTheme.style[AngelOptions.ControlMascot]) {
+            if (!grid && AngelTheme.style[AngelOptions.ControlMascot]) {
                 Critic(awake = viewModel.isQsVisibleAndAnyShadeExpanded)
             }
             Box(Modifier.weight(1f)) {
@@ -293,16 +304,17 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
                     managed != null ->
                         Notice(
                             managed.model.text,
-                            managed.onClick?.let { open -> { open(context, noExpandable()) } },
+                            managed.onClick?.let { open -> { from -> open(context, from) } },
                         )
                     running != null ->
-                        Notice(running.model.text) { running.onClick(context, noExpandable()) }
-                    AngelTheme.style[AngelOptions.ControlMascot] &&
+                        Notice(running.model.text) { running.onClick(context, it) }
+                    !grid &&
+                        AngelTheme.style[AngelOptions.ControlMascot] &&
                         AngelTheme.style[AngelOptions.ControlRemarks] ->
                         Remark(awake = viewModel.isQsVisibleAndAnyShadeExpanded)
                 }
             }
-            if (viewModel.statusBarState == StatusBarState.SHADE) {
+            if (!grid && viewModel.statusBarState == StatusBarState.SHADE) {
                 RoundButton(
                     Icon.Resource(
                         R.drawable.ic_edit,
@@ -312,14 +324,16 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
                     viewModel.containerViewModel.editModeViewModel.startEditing()
                 }
             }
-            user?.let { RoundButton(it.icon, tinted = false) { it.onClick(noExpandable()) } }
-            settings?.let { RoundButton(it.icon) { it.onClick(noExpandable()) } }
-            footer.power?.let { RoundButton(it.icon) { it.onClick(noExpandable()) } }
+            user?.let { RoundButton(it.icon, tinted = false, it.onClick) }
+            if (!grid) {
+                settings?.let { RoundButton(it.icon, onClick = it.onClick) }
+                footer.power?.let { RoundButton(it.icon, onClick = it.onClick) }
+            }
         }
     }
 }
 
-/** The mascot, looking around. It opens Angel Studio. */
+/** The mascot, looking around. It opens UltraTheme. */
 @Composable
 private fun Critic(awake: Boolean) {
     val context = LocalContext.current
@@ -333,7 +347,7 @@ private fun Critic(awake: Boolean) {
     AngelMascot(
         Modifier.size(48.dp)
             .clip(CircleShape)
-            .clickable(null, null, onClickLabel = "Angel Studio", role = Role.Button) {
+            .clickable(null, null, onClickLabel = "UltraTheme", role = Role.Button) {
                 context.getSystemService(StatusBarManager::class.java)?.collapsePanels()
                 val studio =
                     Intent(STUDIO_ACTION).setPackage(STUDIO_PACKAGE)
@@ -341,7 +355,7 @@ private fun Critic(awake: Boolean) {
                 try {
                     context.startActivityAsUser(studio, UserHandle.CURRENT)
                 } catch (e: ActivityNotFoundException) {
-                    Log.w("AngelControlCenter", "Angel Studio is not installed", e)
+                    Log.w("AngelControlCenter", "UltraTheme is not installed", e)
                 }
             },
         gaze,
@@ -380,36 +394,40 @@ private fun Remark(awake: Boolean) {
 private const val STUDIO_ACTION = "org.theangelos.studio.action.OPEN"
 private const val STUDIO_PACKAGE = "org.theangelos.studio"
 
-private fun noExpandable() = Expandable(mutableSetOf())
-
 @Composable
-private fun Notice(text: String, onClick: (() -> Unit)?) {
-    Box(
-        Modifier.heightIn(min = 48.dp)
-            .angelSurface(AngelCapsule, AngelTheme.colors.glass)
-            .clickable(null, null, enabled = onClick != null, role = Role.Button) {
-                onClick?.invoke()
-            }
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        AngelText(text, size = 13.sp, weight = FontWeight.Medium, maxLines = 2)
+private fun Notice(text: String, onClick: ((Expandable) -> Unit)?) {
+    val expandable = remember { Expandable() }
+    AngelExpandable(expandable, AngelCapsule, AngelTheme.colors.glass) {
+        Box(
+            Modifier.heightIn(min = 48.dp)
+                .angelSurface(AngelCapsule, AngelTheme.colors.glass)
+                .clickable(null, null, enabled = onClick != null, role = Role.Button) {
+                    onClick?.invoke(expandable)
+                }
+                .padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AngelText(text, size = 13.sp, weight = FontWeight.Medium, maxLines = 2)
+        }
     }
 }
 
 @Composable
-private fun RoundButton(icon: Icon, tinted: Boolean = true, onClick: () -> Unit) {
-    Box(
-        Modifier.size(48.dp)
-            .angelSurface(AngelCapsule, AngelTheme.colors.glass)
-            .clickable(null, null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            icon,
-            Modifier.size(22.dp),
-            if (tinted) AngelTheme.colors.textPrimary
-            else Color.Unspecified,
-        )
+private fun RoundButton(icon: Icon, tinted: Boolean = true, onClick: (Expandable) -> Unit) {
+    val expandable = remember { Expandable() }
+    AngelExpandable(expandable, AngelCapsule, AngelTheme.colors.glass) {
+        Box(
+            Modifier.size(48.dp)
+                .angelSurface(AngelCapsule, AngelTheme.colors.glass)
+                .clickable(null, null, role = Role.Button) { onClick(expandable) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                Modifier.size(22.dp),
+                if (tinted) AngelTheme.colors.textPrimary
+                else Color.Unspecified,
+            )
+        }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyle
+import org.theangelos.ui.settings.PartInk
 import org.theangelos.ui.settings.Pigment
 import org.theangelos.ui.settings.TilePalette
 
@@ -38,11 +39,101 @@ object AngelPigments {
 
     /** A stable pigment for anything identified by a number. */
     fun pick(index: Int): Color = wheel[Math.floorMod(index, wheel.size)]
+
+    /** The pigment of a Quick Settings tile, by its spec. */
+    fun ofTile(spec: String): Color =
+        when (spec) {
+            "wifi",
+            "internet" -> Lapis
+            "bt" -> Verdigris
+            "cell" -> Malachite
+            "airplane" -> Ochre
+            "hotspot" -> Lisa
+            "flashlight" -> Naples
+            "dnd",
+            "modes_dnd" -> Madder
+            "battery",
+            "saver" -> Malachite
+            "location" -> Sanguine
+            "night" -> Umber
+            "screenrecord" -> Sanguine
+            "rotation" -> Bone
+            "cast" -> Lapis
+            "alarm" -> Ochre
+            // Other tiles, including those of apps, get a stable pigment of their own.
+            else -> pick(spec.hashCode())
+        }
 }
 
+/** Bright colors that tell the state of a control at a glance. */
+object AngelSignals {
+    val Blue = Color(0xFF0A84FF)
+    val Green = Color(0xFF34C759)
+    val Sky = Color(0xFF0091FF)
+    val Cyan = Color(0xFF3CD3FE)
+    val Lime = Color(0xFF30D158)
+    val Orange = Color(0xFFFF9500)
+    val Red = Color(0xFFFF4245)
+    val Yellow = Color(0xFFFFD600)
+    val Indigo = Color(0xFF6D7CFF)
+    val Teal = Color(0xFF30B0C7)
+
+    fun ofTile(spec: String): Color =
+        when (spec) {
+            "airplane",
+            "alarm",
+            "caffeine" -> Orange
+            "wifi",
+            "internet",
+            "bt" -> Sky
+            "cell",
+            "hotspot" -> Lime
+            "dnd",
+            "modes_dnd" -> Indigo
+            "dark" -> Color.Black
+            "rotation",
+            "screenrecord",
+            "mictoggle",
+            "cameratoggle" -> Red
+            "battery",
+            "saver",
+            "night" -> Yellow
+            "nfc",
+            "sync" -> Teal
+            else -> Blue
+        }
+}
+
+/** The color a tile has of its own, in the palette the user picked. */
+@Composable
+fun tilePigment(spec: String): Color =
+    if (AngelTheme.style[AngelOptions.TileColors] == TilePalette.SIGNAL) AngelSignals.ofTile(spec)
+    else AngelPigments.ofTile(spec)
+
+/** Null for the one that has no color of its own. */
+val PartInk.color: Color?
+    get() =
+        when (this) {
+            PartInk.OWN -> null
+            PartInk.OCHRE -> AngelPigments.Ochre
+            PartInk.SANGUINE -> AngelPigments.Sanguine
+            PartInk.VERDIGRIS -> AngelPigments.Verdigris
+            PartInk.LAPIS -> AngelPigments.Lapis
+            PartInk.MALACHITE -> AngelPigments.Malachite
+            PartInk.MADDER -> AngelPigments.Madder
+            PartInk.NAPLES -> AngelPigments.Naples
+            PartInk.BONE -> AngelPigments.Bone
+            PartInk.LISA -> AngelPigments.Lisa
+            PartInk.UMBER -> AngelPigments.Umber
+        }
+
 /** Whichever ink reads better on [background]. */
-fun contentColorOn(background: Color): Color =
-    if (background.luminance() > 0.2f) AngelPigments.Ink else AngelPigments.Chalk
+fun contentColorOn(background: Color, crystal: Boolean = false): Color =
+    when {
+        crystal -> if (background.luminance() > 0.6f) Color.Black else Color.White
+        background.luminance() > 0.2f -> AngelPigments.Ink
+        else -> AngelPigments.Chalk
+    }
 
 /** The color of a control whose own pigment is [own], in the palette the user picked. */
 @Composable
@@ -50,10 +141,15 @@ fun controlPigment(own: Color): Color {
     val accent = AngelTheme.colors.accent
     return when (AngelTheme.style[AngelOptions.TileColors]) {
         TilePalette.ACCENT -> accent
-        TilePalette.COLORFUL -> own
+        TilePalette.COLORFUL,
+        TilePalette.SIGNAL -> own
         TilePalette.HARMONY -> remember(own, accent) { own.drawnTowards(accent) }
     }
 }
+
+/** The same, unless the user chose an [ink] for this very control. */
+@Composable
+fun controlPigment(own: Color, ink: PartInk): Color = ink.color ?: controlPigment(own)
 
 /** Stays on its side of [accent], but close to it on the wheel and not much lighter or darker. */
 private fun Color.drawnTowards(accent: Color): Color {

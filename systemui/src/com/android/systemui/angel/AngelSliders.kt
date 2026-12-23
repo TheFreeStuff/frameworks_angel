@@ -49,6 +49,11 @@ import com.android.systemui.brightness.ui.viewmodel.Drag
 import com.android.systemui.res.R
 import com.android.systemui.util.policy.PolicyRestriction
 import kotlin.math.roundToInt
+import org.theangelos.ui.theme.AngelSignals
+import org.theangelos.ui.settings.TilePalette
+import org.theangelos.ui.settings.PartInk
+import org.theangelos.ui.settings.ControlLayout
+import org.theangelos.ui.R as AngelR
 import org.theangelos.ui.components.AngelBarSlider
 import org.theangelos.ui.components.AngelPillar
 import org.theangelos.ui.components.AngelText
@@ -83,10 +88,12 @@ internal fun AngelBrightness(
         vertical = vertical,
         value = value,
         icon =
-            if (viewModel.autoMode) R.drawable.ic_qs_brightness_auto_on
+            if (AngelTheme.style[AngelOptions.Layout] == ControlLayout.GRID) AngelR.drawable.angel_glyph_sun
+            else if (viewModel.autoMode) R.drawable.ic_qs_brightness_auto_on
             else BrightnessSliderViewModel.getIconForPercentage(value.coerceIn(0f, 1f) * 100f),
         description = stringResource(R.string.accessibility_brightness),
-        pigment = AngelPigments.Naples,
+        fill = sliderPaint(AngelPigments.Naples, AngelTheme.style[AngelOptions.InkBrightness]),
+        signal = AngelSignals.Yellow,
         onValueChange = {
             if (restriction is PolicyRestriction.NoRestriction && !overridden) {
                 dragged = it
@@ -129,12 +136,19 @@ internal fun AngelVolume(vertical: Boolean, modifier: Modifier = Modifier) {
         value = volume.fraction,
         icon =
             when {
+                AngelTheme.style[AngelOptions.Layout] == ControlLayout.GRID ->
+                    when {
+                        volume.fraction <= 0f -> AngelR.drawable.angel_glyph_volume_mute
+                        volume.fraction < 0.5f -> AngelR.drawable.angel_glyph_volume_low
+                        else -> AngelR.drawable.angel_glyph_volume
+                    }
                 volume.fraction <= 0f -> R.drawable.ic_volume_media_mute
                 volume.fraction < 0.5f -> R.drawable.ic_volume_media_low
                 else -> R.drawable.ic_volume_media
             },
         description = stringResource(R.string.stream_music),
-        pigment = AngelPigments.Sanguine,
+        fill = sliderPaint(AngelPigments.Sanguine, AngelTheme.style[AngelOptions.InkVolume]),
+        signal = AngelSignals.Cyan,
         onValueChange = volume::drag,
         onValueChangeFinished = volume::settle,
         onTap = volume::toggleMute,
@@ -148,7 +162,9 @@ private fun AngelSlider(
     value: Float,
     @DrawableRes icon: Int,
     description: String,
-    pigment: Color,
+    fill: Color,
+    /** The glyph on top of the paint, in the palette of signals. */
+    signal: Color,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     onTap: () -> Unit,
@@ -156,10 +172,14 @@ private fun AngelSlider(
 ) {
     val colors = AngelTheme.colors
     val style = AngelTheme.style
-    val fill = controlPigment(pigment)
     // The icon sits where the fill starts, so its color follows whether the fill covers it.
     val covered = value > if (vertical) 0.14f else 0.09f
-    val ink = if (covered) contentColorOn(fill) else colors.textPrimary
+    val ink =
+        when {
+            !covered -> colors.textPrimary
+            style[AngelOptions.TileColors] == TilePalette.SIGNAL -> signal
+            else -> contentColorOn(fill)
+        }
     val context = LocalContext.current
     val glyph: @Composable (Modifier) -> Unit = { place ->
         Image(
@@ -239,6 +259,15 @@ private fun AngelSlider(
         }
     }
 }
+
+/** White in the palette of signals, where only the glyph has a color. */
+@Composable
+private fun sliderPaint(own: Color, ink: PartInk): Color =
+    if (ink == PartInk.OWN && AngelTheme.style[AngelOptions.TileColors] == TilePalette.SIGNAL) {
+        Color.White
+    } else {
+        controlPigment(own, ink)
+    }
 
 /** The form the user chose for upright sliders. */
 @Composable

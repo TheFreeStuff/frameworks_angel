@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyle
 import org.theangelos.ui.settings.AngelTypeface
+import org.theangelos.ui.settings.Ground
 import org.theangelos.ui.settings.LabelWeight
 import org.theangelos.ui.settings.rememberAngelStyle
 import org.theangelos.ui.shape.AngelContinuousShape
@@ -47,6 +48,8 @@ data class AngelColors(
     val rimBright: Color,
     val rimDim: Color,
     val isDark: Boolean,
+    /** On [Ground.CRYSTAL], where everything is neutral. */
+    val crystal: Boolean = false,
 )
 
 @Immutable
@@ -154,38 +157,45 @@ private fun angelColors(dark: Boolean, accent: Color, style: AngelStyle): AngelC
     val rim = style[AngelOptions.Rim] / 100f
     fun tone(lightness: Float) = Color.hsl(ground.toneHue, ground.toneSaturation, lightness)
     // Light falls warm on a painting, never pure white.
-    fun rimColor(alpha: Float) = Color(0xFFFFF3D6).copy(alpha = (alpha * rim).coerceAtMost(1f))
+    val crystal = ground == Ground.CRYSTAL
+    fun rimColor(alpha: Float) = (if (crystal) Color.White else Color(0xFFFFF3D6))
+        .copy(alpha = (alpha * rim).coerceAtMost(1f))
     return if (dark) {
         AngelColors(
             canvas = tone(0.075f),
             card = tone(0.125f),
             control = tone(0.20f),
-            textPrimary = AngelPigments.Chalk,
-            textSecondary = Color(0xFFB4AD95),
+            textPrimary = if (crystal) Color.White else AngelPigments.Chalk,
+            textSecondary = if (crystal) Color(0xFFA3A3AB) else Color(0xFFB4AD95),
             accent = accent,
-            onAccent = contentColorOn(accent),
-            glass = tone(0.20f).copy(alpha = opacity),
+            onAccent = contentColorOn(accent, crystal),
+            // Crystal lightens what is behind it instead of covering it.
+            glass =
+                if (crystal) Color.White.copy(alpha = opacity * 0.3f)
+                else tone(0.20f).copy(alpha = opacity),
             glassTint = tone(0.12f).copy(alpha = 0.40f),
             glassTintLite = tone(0.12f).copy(alpha = 0.85f),
             rimBright = rimColor(0.35f),
             rimDim = rimColor(0.06f),
             isDark = true,
+            crystal = crystal,
         )
     } else {
         AngelColors(
             canvas = tone(0.90f),
             card = tone(0.955f),
             control = tone(0.83f),
-            textPrimary = AngelPigments.Ink,
-            textSecondary = Color(0xFF5B5643),
+            textPrimary = if (crystal) Color.Black else AngelPigments.Ink,
+            textSecondary = if (crystal) Color(0xFF636369) else Color(0xFF5B5643),
             accent = accent,
-            onAccent = contentColorOn(accent),
+            onAccent = contentColorOn(accent, crystal),
             glass = tone(0.96f).copy(alpha = opacity),
             glassTint = tone(0.96f).copy(alpha = 0.45f),
             glassTintLite = tone(0.96f).copy(alpha = 0.90f),
             rimBright = rimColor(0.90f),
             rimDim = rimColor(0.20f),
             isDark = false,
+            crystal = crystal,
         )
     }
 }

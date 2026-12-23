@@ -5,7 +5,10 @@
 
 package org.theangelos.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,18 +23,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -48,13 +57,17 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 import org.theangelos.ui.glass.rememberRim
 import org.theangelos.ui.material.angelPainted
 import org.theangelos.ui.material.bareEdge
 import org.theangelos.ui.material.rememberAngelPaint
 import org.theangelos.ui.material.rememberOil
 import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.ControlLayout
+import org.theangelos.ui.settings.PartInk
 import org.theangelos.ui.settings.TileFill
+import org.theangelos.ui.settings.TileShape
 import org.theangelos.ui.shape.toShape
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.controlPigment
@@ -74,7 +87,25 @@ class AngelTileState(
     val pigment: Color,
     val onClick: () -> Unit,
     val onLongClick: (() -> Unit)?,
-)
+    /** For plaques: opens the list behind it. The icon then keeps [onClick] for itself. */
+    val onOpen: (() -> Unit)? = null,
+    val ink: PartInk = PartInk.OWN,
+    /** Null for the shape of the other tiles. */
+    val form: TileShape? = null,
+    /** Any number that is always the same for a tile. It decides which way it leans. */
+    val seed: Int = 0,
+    /** Goes around the painted part, for callers that animate it into something else. */
+    val frame: AngelFrame? = null,
+) {
+    fun with(active: Boolean = this.active, onLongClick: (() -> Unit)? = this.onLongClick) =
+        AngelTileState(
+            label, detail, description, stateDescription, active, enabled, toggle, pigment,
+            onClick, onLongClick, onOpen, ink, form, seed, frame,
+        )
+}
+
+typealias AngelFrame =
+    @Composable (Shape, Color, Modifier, content: @Composable () -> Unit) -> Unit
 
 /** Draws an icon with the given tint; the modifier carries its size. */
 typealias AngelIcon = @Composable (Color, Modifier) -> Unit
@@ -89,7 +120,8 @@ fun AngelTile(
 ) {
     val colors = AngelTheme.colors
     val style = AngelTheme.style
-    val form = style[AngelOptions.TileForm]
+    val form = state.form ?: style[AngelOptions.TileForm]
+    val lean = style[AngelOptions.TileTilt] * (Math.floorMod(state.seed * 37, 201) - 100) / 100f
     val corners = style[AngelOptions.Corners]
     val shape = remember(form, corners) { form.toShape(corners) }
 
@@ -97,7 +129,9 @@ fun AngelTile(
         Painted(
             state,
             shape,
-            Modifier.fillMaxWidth(style[AngelOptions.TileSize] / 100f).aspectRatio(1f),
+            Modifier.fillMaxWidth(style[AngelOptions.TileSize] / 100f)
+                .aspectRatio(1f)
+                .then(if (lean == 0f) Modifier else Modifier.rotate(lean)),
         ) { ink ->
             icon(
                 ink,
@@ -122,11 +156,30 @@ fun AngelPlaque(state: AngelTileState, modifier: Modifier = Modifier, icon: Ange
     val detail = state.detail.ifEmpty { state.stateDescription }
     Painted(state, AngelTheme.shapes.medium, modifier) { ink ->
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            Modifier.fillMaxSize()
+                .padding(start = if (state.onOpen == null) 16.dp else 10.dp, end = 16.dp),
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
-            icon(ink, Modifier.size(28.dp))
+            if (state.onOpen == null) {
+                icon(ink, Modifier.size(28.dp))
+            } else {
+                Box(
+                    Modifier.size(44.dp)
+                        .background(ink.copy(alpha = 0.14f), CircleShape)
+                        .toggleable(
+                            state.active,
+                            null,
+                            null,
+                            role = Role.Switch,
+                            onValueChange = { state.onClick() },
+                        )
+                        .semantics { contentDescription = state.label },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    icon(ink, Modifier.size(26.dp))
+                }
+            }
             Column(Modifier.weight(1f).clearAndSetSemantics {}) {
                 AngelText(
                     state.label,
@@ -152,7 +205,7 @@ private fun Painted(
     content: @Composable BoxScope.(Color) -> Unit,
 ) {
     val colors = AngelTheme.colors
-    val pigment = controlPigment(state.pigment)
+    val pigment = controlPigment(state.pigment, state.ink)
     val paint = rememberAngelPaint(pigment, state.enabled)
     val source = remember { MutableInteractionSource() }
     val progress =
@@ -161,31 +214,42 @@ private fun Painted(
             AngelTheme.motion.state(),
             label = "tile",
         )
-    Box(
-        modifier
-            .pressScale(source)
-            .angelPainted(shape, paint) { progress.value }
-            .combinedClickable(
-                source,
-                indication = null,
-                enabled = state.enabled || state.onLongClick != null,
-                onLongClick = state.onLongClick,
-                onClick = { if (state.enabled) state.onClick() },
+    val body: @Composable (Modifier) -> Unit = { place ->
+        Box(
+            place
+                .pressScale(source)
+                .angelPainted(shape, paint) { progress.value }
+                .combinedClickable(
+                    source,
+                    indication = null,
+                    enabled = state.enabled || state.onLongClick != null,
+                    onLongClick = state.onLongClick,
+                    onClick = { if (state.enabled) (state.onOpen ?: state.onClick)() },
+                )
+                .semantics {
+                    contentDescription = state.description
+                    stateDescription = state.stateDescription
+                    val switches = state.toggle && state.onOpen == null
+                    role = if (switches) Role.Switch else Role.Button
+                    if (switches) toggleableState = ToggleableState(state.active)
+                }
+        ) {
+            content(
+                when {
+                    !state.enabled -> colors.textPrimary.copy(alpha = 0.35f)
+                    state.active -> paint.ink
+                    else -> colors.textPrimary
+                }
             )
-            .semantics {
-                contentDescription = state.description
-                stateDescription = state.stateDescription
-                role = if (state.toggle) Role.Switch else Role.Button
-                if (state.toggle) toggleableState = ToggleableState(state.active)
-            }
-    ) {
-        content(
-            when {
-                !state.enabled -> colors.textPrimary.copy(alpha = 0.35f)
-                state.active -> paint.ink
-                else -> colors.textPrimary
-            }
-        )
+        }
+    }
+    val frame = state.frame
+    if (frame == null) {
+        body(modifier)
+    } else {
+        frame(shape, if (state.active) pigment else colors.glass, modifier) {
+            body(Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -226,9 +290,24 @@ fun AngelPillar(
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
     val tap by rememberUpdatedState(onTap)
+    // How far the finger went past an end, as a part of the height. Glass gives way a little.
+    val elastic = AngelTheme.style[AngelOptions.Layout] == ControlLayout.GRID
+    val pull = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier
+            .then(
+                if (!elastic) Modifier
+                else
+                    Modifier.graphicsLayer {
+                        val over = pull.value
+                        val give = abs(over) / (1f + 2.2f * abs(over)) * 0.55f
+                        transformOrigin = TransformOrigin(0.5f, if (over > 0f) 1f else 0f)
+                        scaleY = 1f + give
+                        scaleX = 1f - give * 0.35f
+                    }
+            )
             .sliderSemantics(value, description, { change(it) }, { finished() })
             .angelGauge(shape, vertical = true, fill = fill) { current }
             .pointerInput(Unit) {
@@ -251,11 +330,19 @@ fun AngelPillar(
                                 break
                             }
                             dragging = dragging || abs(moved) > viewConfiguration.touchSlop
-                            if (dragging) change((start - moved / size.height).coerceIn(0f, 1f))
+                            if (dragging) {
+                                val target = start - moved / size.height
+                                change(target.coerceIn(0f, 1f))
+                                if (elastic) {
+                                    val over = target - target.coerceIn(0f, 1f)
+                                    scope.launch { pull.snapTo(over) }
+                                }
+                            }
                             pointer.consume()
                         }
                     } finally {
                         if (dragging) finished()
+                        if (elastic) scope.launch { pull.animateTo(0f, spring(0.42f, 420f)) }
                     }
                 }
             },

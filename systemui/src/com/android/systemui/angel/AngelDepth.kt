@@ -39,7 +39,7 @@ import org.theangelos.ui.settings.AngelStyles
  * Nothing is drawn on top of the wallpaper. The clock is what gets cut, so the veil of the lock
  * screen and the way the wallpaper fades keep working by themselves.
  *
- * Only paintings that come with the outline of their figure can do this. Angel Studio notes which
+ * Only paintings that come with the outline of their figure can do this. UltraTheme notes which
  * one it hung, together with the number Android gave to that wallpaper. If the user hangs anything
  * else later, the numbers stop matching and the clock is left alone.
  */
@@ -144,7 +144,7 @@ object AngelDepth {
             return if (name == USER) note else name.takeIf { it.matches(Regex("[a-z_]+")) }
         }
         if (lock >= 0) return null
-        // A live wallpaper has no file either, and only Angel Studio knows which figure is in it.
+        // A live wallpaper has no file either, and only UltraTheme knows which figure is in it.
         if (manager.wallpaperInfo != null) return null
         // Nobody has hung anything yet, so it is the painting the system came with.
         val file = manager.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)

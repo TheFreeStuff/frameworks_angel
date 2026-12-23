@@ -6,11 +6,14 @@
 package org.theangelos.ui.settings
 
 import java.math.BigInteger
+import java.util.TreeMap
 import kotlin.random.Random
+import org.json.JSONException
+import org.json.JSONObject
 
 /**
  * One thing the user can personalize. Declaring an option in [AngelOptions] is enough for it to be
- * stored, exported, shuffled and shown in Angel Studio.
+ * stored, exported, shuffled and shown in UltraTheme.
  */
 sealed class AngelOption<T : Any>(val key: String, val default: T) {
     /** Turns a stored value into a usable one; anything unexpected becomes the default. */
@@ -71,6 +74,26 @@ sealed class AngelOption<T : Any>(val key: String, val default: T) {
 
         override val variants
             get() = BigInteger.valueOf(entries.size.toLong())
+    }
+
+    /** Notes about things that are not known beforehand, such as the tiles each phone has. */
+    class Book(key: String) : AngelOption<Map<String, String>>(key, emptyMap()) {
+        override fun decode(raw: Any?): Map<String, String> {
+            val text = raw as? String ?: return default
+            return try {
+                val json = JSONObject(text)
+                json.keys().asSequence().associateWith { json.optString(it) }
+            } catch (e: JSONException) {
+                default
+            }
+        }
+
+        // Sorted, so that equal books are equal looks.
+        override fun encode(value: Map<String, String>) = JSONObject(TreeMap(value)).toString()
+
+        override fun random(random: Random) = default
+
+        override val variants: BigInteger = BigInteger.ONE
     }
 
     /** A full permutation of [entries]. */

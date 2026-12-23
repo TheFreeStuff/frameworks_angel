@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.theangelos.ui.glass.rememberRim
 import org.theangelos.ui.settings.AngelOptions
@@ -38,6 +39,8 @@ class AngelPaint(
     val edge: Brush?,
     val outline: Color?,
     val rim: Brush?,
+    /** Thickness of [ring] and [outline]. */
+    val line: Dp,
     /** Text and icons on top of [active]. */
     val ink: Color,
 )
@@ -85,13 +88,14 @@ fun rememberAngelPaint(pigment: Color, enabled: Boolean = true): AngelPaint {
                 },
             outline = pigment.takeIf { fill == TileFill.OUTLINE },
             rim = rim.takeIf { style[AngelOptions.Rim] > 0 },
+            line = style[AngelOptions.TileLine].dp,
             ink =
                 when (fill) {
                     TileFill.GLASS -> colors.textPrimary
                     TileFill.OUTLINE ->
                         // Dark pigments would vanish on a dark ground.
                         lerp(pigment, if (colors.isDark) Color.White else Color.Black, 0.3f)
-                    else -> contentColorOn(pigment)
+                    else -> contentColorOn(pigment, colors.crystal)
                 },
         )
     }
@@ -110,7 +114,7 @@ fun Modifier.angelPainted(
     drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         val thin = Stroke(1.dp.toPx())
-        val thick = Stroke(2.dp.toPx())
+        val thick = Stroke(paint.line.toPx())
         onDrawBehind {
             val on = active().coerceIn(0f, 1f)
             if (idle && on < 1f) {
