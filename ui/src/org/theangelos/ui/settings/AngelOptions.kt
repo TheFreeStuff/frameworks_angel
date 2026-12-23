@@ -180,9 +180,9 @@ enum class PlaqueTap {
 
 /** How the control centre is put together. */
 enum class ControlLayout {
-    /** Blocks one above the other, with names, as in Lisa Theme. */
+    /** Blocks one above the other, with names, as in the Lisa UltraTheme. */
     STACK,
-    /** Modules of one, two or four cells on a grid of four columns, as in iOS 27 Theme. */
+    /** Modules of one, two or four cells on a grid of four columns, as in the iOS UltraTheme. */
     GRID,
 }
 

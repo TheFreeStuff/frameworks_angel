@@ -38,6 +38,12 @@ class AngelStyle private constructor(private val values: Map<String, Any>) {
 
     fun reset(option: AngelOption<*>) = AngelStyle(values - option.key)
 
+    /** Leaves [option] as it is in [base], which may not be its default. */
+    fun reset(option: AngelOption<*>, base: AngelStyle): AngelStyle {
+        val value = base.values[option.key] ?: return reset(option)
+        return AngelStyle(values + (option.key to value))
+    }
+
     /** Rolls the dice for [options], leaving out those that are not a matter of taste. */
     fun shuffled(
         options: List<AngelOption<*>> = AngelOptions.all,

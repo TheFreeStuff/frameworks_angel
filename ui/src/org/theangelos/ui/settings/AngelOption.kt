@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /**
  * One thing the user can personalize. Declaring an option in [AngelOptions] is enough for it to be
- * stored, exported, shuffled and shown in UltraTheme.
+ * stored, exported, shuffled and shown in Angel Studio.
  */
 sealed class AngelOption<T : Any>(val key: String, val default: T) {
     /** Turns a stored value into a usable one; anything unexpected becomes the default. */

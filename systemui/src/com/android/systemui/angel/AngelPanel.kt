@@ -22,6 +22,14 @@ object AngelPanel {
     /** Dragging up turns pages now, so the shade must not take it to close. */
     @JvmField var turnsPages = false
 
+    /** While the grid opens or is open by itself, when the notifications have no place. */
+    @JvmField var hidesNotices = false
+
+    @JvmStatic
+    fun hideNotices(context: Context, alone: Boolean) {
+        hidesNotices = alone && isGrid(AngelStyles.current(context))
+    }
+
     /** Goes one step back, if the grid is there to do it. */
     @JvmField var onBack: Runnable? = null
 

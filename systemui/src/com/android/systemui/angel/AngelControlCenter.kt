@@ -333,7 +333,7 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
     }
 }
 
-/** The mascot, looking around. It opens UltraTheme. */
+/** The mascot, looking around. It opens Angel Studio. */
 @Composable
 private fun Critic(awake: Boolean) {
     val context = LocalContext.current
@@ -347,7 +347,7 @@ private fun Critic(awake: Boolean) {
     AngelMascot(
         Modifier.size(48.dp)
             .clip(CircleShape)
-            .clickable(null, null, onClickLabel = "UltraTheme", role = Role.Button) {
+            .clickable(null, null, onClickLabel = "Angel Studio", role = Role.Button) {
                 context.getSystemService(StatusBarManager::class.java)?.collapsePanels()
                 val studio =
                     Intent(STUDIO_ACTION).setPackage(STUDIO_PACKAGE)
@@ -355,7 +355,7 @@ private fun Critic(awake: Boolean) {
                 try {
                     context.startActivityAsUser(studio, UserHandle.CURRENT)
                 } catch (e: ActivityNotFoundException) {
-                    Log.w("AngelControlCenter", "UltraTheme is not installed", e)
+                    Log.w("AngelControlCenter", "Angel Studio is not installed", e)
                 }
             },
         gaze,

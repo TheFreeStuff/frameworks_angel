@@ -77,6 +77,7 @@ object AngelSignals {
     val Yellow = Color(0xFFFFD600)
     val Indigo = Color(0xFF6D7CFF)
     val Teal = Color(0xFF30B0C7)
+    val Graphite = Color(0xFF8E8E93)
 
     fun ofTile(spec: String): Color =
         when (spec) {
