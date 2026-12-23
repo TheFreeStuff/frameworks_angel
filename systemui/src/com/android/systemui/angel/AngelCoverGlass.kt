@@ -65,7 +65,7 @@ internal class CoverWallpaper(val sharp: Bitmap, val soft: Bitmap) {
             }
         }
 
-        private fun soften(sharp: Bitmap): Bitmap {
+        fun soften(sharp: Bitmap): Bitmap {
             var small = sharp
             // By halves, so that every pixel counts.
             while (small.width > SOFT_WIDTH * 2) {
@@ -119,32 +119,69 @@ internal class CoverGlass(private val density: Float) {
             strokeWidth = density
         }
     private val box = RectF()
-    private val local = Matrix()
-    private var source: Bitmap? = null
-    private var base: Matrix? = null
-    private var shader: BitmapShader? = null
     private var rimHeight = 0f
 
-    private fun follow(wallpaper: CoverWallpaper, left: Float, top: Float, screen: ScreenSize) {
-        if (source !== wallpaper.soft) {
-            source = wallpaper.soft
-            base = wallpaper.matrix(wallpaper.soft, screen.width, screen.height)
-            shader =
-                BitmapShader(wallpaper.soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                    filterMode = BitmapShader.FILTER_MODE_LINEAR
-                }
+    /** A picture out of focus, laid where it is on the screen. */
+    private class Layer {
+        private var source: Bitmap? = null
+        private var base = Matrix()
+        private val local = Matrix()
+        private var shader: BitmapShader? = null
+
+        fun at(bitmap: Bitmap, left: Float, top: Float, fit: () -> Matrix): BitmapShader {
+            if (source !== bitmap) {
+                source = bitmap
+                base = fit()
+                shader =
+                    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                        filterMode = BitmapShader.FILTER_MODE_LINEAR
+                    }
+            }
+            local.set(base)
+            local.postTranslate(-left, -top)
+            return shader!!.apply { setLocalMatrix(local) }
         }
-        local.set(base)
-        local.postTranslate(-left, -top)
-        shader?.setLocalMatrix(local)
-        fill.shader = shader
+    }
+
+    private val wall = Layer()
+    private val behind = Layer()
+
+    /** Runs [draw] once for each thing that is seen through the glass now. */
+    private inline fun through(scene: CoverScene, left: Float, top: Float, draw: () -> Unit): Boolean {
+        val screen = scene.screen
+        var any = false
+        if (scene.veil < 1f && scene.behind != null) {
+            val soft = scene.behind.soft
+            fill.shader =
+                behind.at(soft, left, top) {
+                    Matrix().apply {
+                        setScale(
+                            screen.width.toFloat() / soft.width,
+                            screen.height.toFloat() / soft.height,
+                        )
+                    }
+                }
+            fill.alpha = 255
+            draw()
+            any = true
+        }
+        if (scene.veil > 0f && scene.wallpaper != null) {
+            val paper = scene.wallpaper
+            fill.shader =
+                wall.at(paper.soft, left, top) {
+                    paper.matrix(paper.soft, screen.width, screen.height)
+                }
+            fill.alpha = if (any) (scene.veil * 255).toInt() else 255
+            draw()
+            any = true
+        }
+        return any
     }
 
     /** [left] and [top] are where the canvas starts on the screen. */
     fun draw(
         canvas: Canvas,
-        wallpaper: CoverWallpaper?,
-        screen: ScreenSize,
+        scene: CoverScene,
         left: Float,
         top: Float,
         width: Float,
@@ -153,11 +190,8 @@ internal class CoverGlass(private val density: Float) {
         tint: Int = 0x24FFFFFF,
     ) {
         box.set(0f, 0f, width, height)
-        if (wallpaper != null) {
-            follow(wallpaper, left, top, screen)
-            fill.colorFilter = null
-            canvas.drawRoundRect(box, radius, radius, fill)
-        } else {
+        fill.colorFilter = null
+        if (!through(scene, left, top) { canvas.drawRoundRect(box, radius, radius, fill) }) {
             veil.color = 0x66000000
             canvas.drawRoundRect(box, radius, radius, veil)
         }
@@ -187,8 +221,7 @@ internal class CoverGlass(private val density: Float) {
      */
     fun drawFigures(
         canvas: Canvas,
-        wallpaper: CoverWallpaper?,
-        screen: ScreenSize,
+        scene: CoverScene,
         left: Float,
         top: Float,
         figures: Path,
@@ -199,14 +232,11 @@ internal class CoverGlass(private val density: Float) {
     ) {
         val cap = if (round) Paint.Cap.ROUND else Paint.Cap.BUTT
         for (paint in arrayOf(fill, veil, edge)) paint.strokeCap = cap
-        if (wallpaper == null || tint != null) {
-            veil.color = tint?.toArgb() ?: Color.WHITE
+        if (tint != null) {
+            veil.color = tint.toArgb()
             write(canvas, figures, veil, pen)
             return
         }
-        follow(wallpaper, left, top, screen)
-        fill.colorFilter = MILK
-        write(canvas, figures, fill, pen)
         if (edgeHeight != height) {
             edgeHeight = height
             edge.shader =
@@ -220,13 +250,22 @@ internal class CoverGlass(private val density: Float) {
                     Shader.TileMode.CLAMP,
                 )
         }
-        if (pen > 0f) {
-            // Light all over, and the same glass again on top of everything but the edge. A pen that
-            // crosses its own line leaves no trace this way.
-            write(canvas, figures, edge, pen)
-            write(canvas, figures, fill, pen - density * 2)
-        } else {
-            write(canvas, figures, edge, density)
+        fill.colorFilter = MILK
+        val drawn =
+            through(scene, left, top) {
+                write(canvas, figures, fill, pen)
+                if (pen > 0f) {
+                    // Light all over, and the same glass again on top of everything but the edge. A
+                    // pen that crosses its own line leaves no trace this way.
+                    write(canvas, figures, edge, pen)
+                    write(canvas, figures, fill, pen - density * 2)
+                } else {
+                    write(canvas, figures, edge, density)
+                }
+            }
+        if (!drawn) {
+            veil.color = Color.WHITE
+            write(canvas, figures, veil, pen)
         }
     }
 
@@ -255,5 +294,13 @@ internal class CoverGlass(private val density: Float) {
             )
     }
 }
+
+/** Everything the glass may have behind. [veil] is how much of it is the wallpaper. */
+internal class CoverScene(
+    val screen: ScreenSize,
+    val wallpaper: CoverWallpaper?,
+    val behind: CoverBehind?,
+    val veil: Float,
+)
 
 internal data class ScreenSize(val width: Int, val height: Int)

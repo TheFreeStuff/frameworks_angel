@@ -6,18 +6,12 @@
 package com.android.systemui.angel
 
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Canvas
-import android.graphics.Outline
-import android.graphics.Paint
-import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Handler
@@ -27,12 +21,14 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.service.notification.NotificationStats
 import android.util.Log
+import android.view.IWindowManager
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.window.ScreenCapture
+import android.window.ScreenCaptureInternal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +44,7 @@ import com.android.systemui.camera.CameraGestureHelper
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
+import com.android.systemui.keyguard.KeyguardUnlockAnimationController
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
@@ -115,6 +112,8 @@ constructor(
     private val shade: ShadeRepository,
     private val auth: AuthController,
     private val users: UserTracker,
+    private val unlockAnimation: Lazy<KeyguardUnlockAnimationController>,
+    private val windowManager: IWindowManager,
     @Application private val scope: CoroutineScope,
     @Background private val background: Executor,
 ) : CoreStartable {
@@ -164,9 +163,21 @@ constructor(
     private var controls = 0f
     private var doze = 0f
     private var leaving: ValueAnimator? = null
+    private var settling: ValueAnimator? = null
+    private var homeBar = true
+    private var arrived = false
+    private var closing = false
+    private var flown = false
+    private var pictures = 0
+
+    /** What was on the screen when the cover began to come down. */
+    private var behind by mutableStateOf<CoverBehind?>(null)
+
+    /** How much of what is behind is already the wallpaper. */
+    private var veil by mutableFloatStateOf(0f)
     private var lastUnlock = System.currentTimeMillis()
 
-    private val sheet = SheetView(context)
+    private val pane = AngelPane(context)
     private val face = FaceView(context)
     private val root: View? by lazy { window.findViewById(R.id.keyguard_root_view) }
     private val stack: View? by lazy { window.findViewById(R.id.shared_notification_container) }
@@ -181,7 +192,7 @@ constructor(
     override fun start() {
         AngelPanel.cover = this
         val scrim = window.findViewById<View>(R.id.scrim_notifications)
-        window.addView(sheet, window.indexOfChild(scrim) + 1, fill())
+        window.addView(pane, window.indexOfChild(scrim) + 1, fill())
         window.addView(face, window.indexOfChild(stack) + 1, fill())
         face.addView(ComposeView(context).apply { setContent { CoverFace(this@AngelCover) } }, fill())
         isLock = state.state != StatusBarState.SHADE
@@ -278,7 +289,7 @@ constructor(
             val read = CoverWallpaper.load(context, width)
             handler.post {
                 wallpaper = read
-                sheet.wallpaper = read
+                pane.wallpaper = read
             }
         }
     }
@@ -288,9 +299,106 @@ constructor(
     /** The panel is open this much, from 0 to 1. */
     private fun expand(now: Float) {
         if (fraction == now) return
+        val before = fraction
         fraction = now
+        if (enabled && !isLock) follow(before, now)
         arrange()
     }
+
+    /**
+     * What is behind the pane when it is not the lock screen. While it comes down it is whatever was
+     * on the screen; when it arrives the wallpaper takes its place, and stays until the pane is
+     * almost gone again.
+     */
+    private fun follow(before: Float, now: Float) {
+        if (AngelPanel.hidesNotices) return
+        if (before == 0f) {
+            arrived = false
+            closing = false
+            veilTo(0f)
+            takePicture()
+        }
+        when {
+            // The last stretch of the spring takes long, and nobody should have to wait for it.
+            now >= ARRIVAL && !arrived -> {
+                arrived = true
+                pane.opening = true
+                settling =
+                    ValueAnimator.ofFloat(veil, 1f).apply {
+                        duration = 220
+                        addUpdateListener { veilTo(it.animatedValue as Float) }
+                        start()
+                    }
+            }
+            arrived && now >= ARRIVAL -> closing = false
+            arrived && (closing || now < before) -> {
+                settling?.cancel()
+                pane.opening = false
+                val first = !closing
+                if (first) {
+                    closing = true
+                    flown = false
+                    unlockAnimation.get().angelPrepareHome()
+                }
+                val left = ((now - VEIL_END) / (VEIL_START - VEIL_END)).coerceIn(0f, 1f)
+                veilTo(minOf(left, if (first) 1f else veil.coerceAtLeast(left)))
+                if (now < VEIL_START && now < before && !flown) {
+                    flown = true
+                    unlockAnimation.get().angelPlayHome()
+                }
+            }
+        }
+        if (now == 0f) {
+            settling?.cancel()
+            arrived = false
+            closing = false
+            behind = null
+            pane.behind = null
+            veilTo(0f)
+        }
+    }
+
+    private class PictureArgs : ScreenCaptureInternal.CaptureArgs.Builder<PictureArgs>()
+
+    private fun veilTo(now: Float) {
+        veil = now
+        pane.veil = now
+    }
+
+    /** The glass bends what is behind, and for that it needs to have it. */
+    private fun takePicture() {
+        val shade = window.viewRootImpl?.surfaceControl ?: return
+        val id = ++pictures
+        background.execute {
+            val taken =
+                try {
+                    val args =
+                        PictureArgs()
+                            .setExcludeLayers(arrayOf(shade))
+                            .setFrameScale(PICTURE_SCALE)
+                            .setExclusionMask(ScreenCapture.ScreenCaptureParams.FLAG_STATUS_BAR)
+                            .build()
+                    val listener = ScreenCaptureInternal.createSyncCaptureListener()
+                    windowManager.captureDisplay(context.displayId, args, listener)
+                    listener.buffer?.asBitmap()
+                } catch (e: Exception) {
+                    Log.w("AngelCover", "What is behind cannot be seen", e)
+                    null
+                } ?: return@execute
+            val soft = CoverWallpaper.soften(taken.copy(Bitmap.Config.ARGB_8888, false))
+            handler.post {
+                // It may have arrived late, when the pane is no longer there or is there again.
+                if (id != pictures || fraction == 0f || isLock) return@post
+                CoverBehind(taken, soft).let {
+                    behind = it
+                    pane.behind = it
+                }
+            }
+        }
+    }
+
+    internal fun scene(screen: ScreenSize) =
+        CoverScene(screen, wallpaper, behind, if (isLock) 1f else veil)
 
     /** The control center is open this much, from 0 to 1. */
     private fun coverWithControls(now: Float) {
@@ -310,7 +418,8 @@ constructor(
         if (open && !isShown) visit++
         isShown = open
         face.visibility = if (open) View.VISIBLE else View.INVISIBLE
-        sheet.visibility = if (open && !isLock && leaving == null) View.VISIBLE else View.INVISIBLE
+        pane.visibility = if (open) View.VISIBLE else View.INVISIBLE
+        pane.overWallpaper = isLock || leaving != null
         if (open) {
             val height = window.height.toFloat()
             val y = if (leaving != null) face.translationY else (fraction - 1f) * height
@@ -318,6 +427,7 @@ constructor(
             val controlled = if (isLock) (1f - controls * 2.5f).coerceIn(0f, 1f) else 1f
             face.alpha = if (isLock) (1f - doze) * controlled else 1f
         }
+        moveHomeBar(open)
         // The ones of the system stay in their place, but nobody sees them.
         root?.transitionAlpha = if (enabled && isLock && doze < 1f) 0f else 1f
         val replaced = open || enabled && isLock && doze < 1f
@@ -325,9 +435,17 @@ constructor(
         stack?.visibility = if (replaced) View.INVISIBLE else View.VISIBLE
     }
 
+    /** While the pane carries the home bar, the one of the system is not there. */
+    private fun moveHomeBar(open: Boolean) {
+        val now = !open || pane.barAlpha < 0.5f
+        if (now == homeBar) return
+        homeBar = now
+        unlockAnimation.get().angelShowHomeBar(now)
+    }
+
     private fun place(y: Float) {
         face.translationY = y
-        sheet.translationY = y
+        pane.edge = window.height + y
         slide = y
     }
 
@@ -339,7 +457,10 @@ constructor(
             ValueAnimator.ofFloat(from, -window.height.toFloat()).apply {
                 duration = 380
                 interpolator = PathInterpolator(0.3f, 0f, 0.1f, 1f)
-                addUpdateListener { place(it.animatedValue as Float) }
+                addUpdateListener {
+                    place(it.animatedValue as Float)
+                    moveHomeBar(true)
+                }
                 addListener(
                     object : android.animation.AnimatorListenerAdapter() {
                         override fun onAnimationEnd(animation: android.animation.Animator) {
@@ -570,50 +691,14 @@ constructor(
         }
     }
 
-    /** The wallpaper that comes down with the face when there is something else behind. */
-    private class SheetView(context: Context) : View(context) {
-        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        private val corner = 40 * context.resources.displayMetrics.density
-
-        var wallpaper: CoverWallpaper? = null
-            set(value) {
-                field = value
-                dress()
-            }
-
-        init {
-            clipToOutline = true
-            outlineProvider =
-                object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        // The upper corners are always out of the screen.
-                        outline.setRoundRect(0, -corner.toInt(), view.width, view.height, corner)
-                    }
-                }
-        }
-
-        private fun dress() {
-            val image = wallpaper
-            paint.shader =
-                if (image == null || width == 0) null
-                else
-                    BitmapShader(image.sharp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                        setLocalMatrix(image.matrix(image.sharp, width, height))
-                    }
-            invalidate()
-        }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = dress()
-
-        @SuppressLint("MissingSuperCall")
-        override fun onDraw(canvas: Canvas) {
-            if (paint.shader == null) canvas.drawColor(0xFF10131A.toInt())
-            else canvas.drawPaint(paint)
-        }
-    }
-
     private companion object {
         const val ICON = 132
+        const val PICTURE_SCALE = 0.75f
+        /** From here on the cover is considered to be in place. */
+        const val ARRIVAL = 0.975f
+        /** The part of the way back in which the wallpaper vanishes. */
+        const val VEIL_START = 0.24f
+        const val VEIL_END = 0.04f
         const val REBIRTH_DELAY = 3000L
         const val CAMERA_SOURCE = android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_QUICK_AFFORDANCE
     }

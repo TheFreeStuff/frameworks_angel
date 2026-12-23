@@ -56,6 +56,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -166,16 +167,15 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
 
     val tall = AngelTheme.style[AngelOptions.LockHeight].dp
     val compact = minOf(tall, ClockCompact)
-    // On the lock the new ones wait at the bottom, as far down as they fit.
+    // They wait at the bottom, as far down as they fit: on the lock the new ones, and otherwise the
+    // first ones there are.
     var restHeight by remember { mutableStateOf(0) }
     val top =
-        if (cover.isLock) {
+        run {
             with(density) {
                 val free = screen.height.toDp() - BottomRoom - restHeight.toDp()
                 maxOf(free, ClockTop + tall + 14.dp).coerceAtLeast(ListTop)
             }
-        } else {
-            ListTop
         }
     val topPx = with(density) { top.toPx() }
     val listY by remember(topPx) {
@@ -187,7 +187,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
     // It rests either all the way down or all the way up, never in between.
     val travel = topPx - with(density) { ListTop.toPx() }
     LaunchedEffect(list.isScrollInProgress) {
-        if (list.isScrollInProgress || !cover.isLock || list.firstVisibleItemIndex > 0) {
+        if (list.isScrollInProgress || list.firstVisibleItemIndex > 0) {
             return@LaunchedEffect
         }
         val at = list.firstVisibleItemScrollOffset.toFloat()
@@ -217,31 +217,32 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         verticalArrangement = Arrangement.spacedBy(CardGap),
     ) {
         item("top") { Spacer(Modifier.height((top - CardGap).coerceAtLeast(0.dp))) }
-        if (cover.isLock) {
-            item("fresh") {
-                Column(
-                    Modifier.onSizeChanged { restHeight = it.height },
-                    verticalArrangement = Arrangement.spacedBy(CardGap),
-                ) {
-                    for ((owner, group) in fresh) {
-                        Stack("new:$owner", group, open)
-                    }
-                    if (hasPlayer) Player(player)
+        val groups = older.entries.toList()
+        val front = if (cover.isLock) emptyList() else groups.take(2)
+        item("front") {
+            Column(
+                Modifier.onSizeChanged { restHeight = it.height },
+                verticalArrangement = Arrangement.spacedBy(CardGap),
+            ) {
+                for ((owner, group) in fresh) {
+                    key(owner) { Stack("new:$owner", group, open) }
+                }
+                if (hasPlayer) Player(player)
+                if (front.isNotEmpty()) Heading(onClear = { cover.clear(older.values.flatten()) })
+                for ((owner, group) in front) {
+                    key(owner) { Stack("old:$owner", group, open) }
                 }
             }
-        } else if (hasPlayer) {
-            item("player") { Player(player) }
         }
-        if (older.isNotEmpty()) {
-            item("heading") {
-                Heading(onClear = { cover.clear(older.values.flatten()) })
-            }
-            items(older.entries.toList(), key = { "old:" + it.key }) { (owner, group) ->
-                // On the lock they wait out of sight, and nobody should see them go there.
-                val moves = if (cover.isLock) null else spring<IntOffset>(0.86f, 380f)
-                Box(Modifier.animateItem(placementSpec = moves)) { Stack("old:$owner", group, open) }
-            }
-        } else {
+        if (cover.isLock && groups.isNotEmpty()) {
+            item("heading") { Heading(onClear = { cover.clear(older.values.flatten()) }) }
+        }
+        items(groups.drop(front.size), key = { "old:" + it.key }) { (owner, group) ->
+            // On the lock they wait out of sight, and nobody should see them go there.
+            val moves = if (cover.isLock) null else spring<IntOffset>(0.86f, 380f)
+            Box(Modifier.animateItem(placementSpec = moves)) { Stack("old:$owner", group, open) }
+        }
+        if (groups.isEmpty()) {
             item("none") {
                 Label(
                     stringResource(R.string.angel_cover_none),
@@ -253,7 +254,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
             }
         }
         // Enough room to bring the clock down to its small size even with an empty list.
-        if (cover.isLock) item("room") { Spacer(Modifier.height(screenRest(screen))) }
+        item("room") { Spacer(Modifier.height(screenRest(screen))) }
     }
 
     Clock(tall, compact, listY = { listY })
@@ -319,12 +320,13 @@ private fun Clock(tall: Dp, compact: Dp, listY: () -> Float) {
             val left = (size.width - figures.width) / 2
             native.translate(left, start)
             val pen = if (figures.isTraced) PenWidth.toPx() else 0f
-            val y = start + pushed + if (cover.isLock) cover.slide else 0f
-            glass.drawFigures(native, cover.wallpaper, screen, left, y, path, height, pen, tint)
+            val y = start + pushed + cover.slide
+            val scene = cover.scene(screen)
+            glass.drawFigures(native, scene, left, y, path, height, pen, tint)
             if (figures.isTraced) {
                 val dots = figures.dots
                 val thick = pen * DOT
-                glass.drawFigures(native, cover.wallpaper, screen, left, y, dots, height, thick, tint, true)
+                glass.drawFigures(native, scene, left, y, dots, height, thick, tint, true)
             }
             native.restore()
         }
@@ -450,10 +452,9 @@ private fun Modifier.frosted(radius: Dp, tint: Color = Color.White.copy(alpha = 
             drawIntoCanvas {
                 glass.draw(
                     it.nativeCanvas,
-                    cover.wallpaper,
-                    screen,
+                    cover.scene(screen),
                     place.x,
-                    place.y + if (cover.isLock) cover.slide else 0f,
+                    place.y + cover.slide,
                     size.width,
                     size.height,
                     radius.toPx().coerceAtMost(size.minDimension / 2),
