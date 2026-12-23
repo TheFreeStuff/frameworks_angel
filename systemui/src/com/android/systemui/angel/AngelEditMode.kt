@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
-import com.android.systemui.common.ui.compose.Icon
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.SmallTileContent
 import com.android.systemui.qs.panels.ui.viewmodel.EditModeViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.EditTileViewModel
 import com.android.systemui.qs.pipeline.shared.TileSpec
@@ -326,7 +326,10 @@ private fun EditTile(
         }
     ) {
         // The name is the only way to tell many of these apart, so it always shows.
-        AngelTile(state, showLabel = true) { tint, place -> Icon(icon = tile.icon, tint = tint, modifier = place) }
+        AngelTile(state, showLabel = true) { tint, place ->
+            // Unlike Icon, it can draw state lists.
+            SmallTileContent(iconProvider = { tile.icon }, color = tint, modifier = place)
+        }
         // Covers the tile, which would otherwise answer the touches itself.
         Box(Modifier.matchParentSize().clickable(null, null, onTap != null) { onTap?.invoke() })
         if (onTap != null) {
