@@ -50,13 +50,14 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import org.theangelos.ui.glass.rememberRim
 import org.theangelos.ui.material.angelPainted
+import org.theangelos.ui.material.bareEdge
 import org.theangelos.ui.material.rememberAngelPaint
 import org.theangelos.ui.material.rememberOil
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.TileFill
-import org.theangelos.ui.settings.TilePalette
 import org.theangelos.ui.shape.toShape
 import org.theangelos.ui.theme.AngelTheme
+import org.theangelos.ui.theme.controlPigment
 
 /** What a control centre button says and does, however it is drawn. */
 class AngelTileState(
@@ -151,9 +152,7 @@ private fun Painted(
     content: @Composable BoxScope.(Color) -> Unit,
 ) {
     val colors = AngelTheme.colors
-    val pigment =
-        if (AngelTheme.style[AngelOptions.TileColors] == TilePalette.COLORFUL) state.pigment
-        else colors.accent
+    val pigment = controlPigment(state.pigment)
     val paint = rememberAngelPaint(pigment, state.enabled)
     val source = remember { MutableInteractionSource() }
     val progress =
@@ -282,13 +281,17 @@ internal fun Modifier.angelGauge(
             style[AngelOptions.TileStyle] == TileFill.OIL && style[AngelOptions.Grain] > 0
         }
     val grain = style[AngelOptions.Grain] / 100f
-    val rim = rememberRim().takeIf { style[AngelOptions.Rim] > 0 }
+    val light = AngelTheme.colors.textPrimary
+    val rimmed = style[AngelOptions.Rim] > 0
+    val rim =
+        if (rimmed) rememberRim() else remember(light) { bareEdge(light) }
     return drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         val stroke = Stroke(1.dp.toPx())
         val rtl = layoutDirection == LayoutDirection.Rtl
         onDrawBehind {
             drawOutline(outline, track)
+            if (!rimmed) drawOutline(outline, rim, style = stroke)
             val amount = value().coerceIn(0f, 1f)
             if (amount > 0f) {
                 clipRect(
@@ -300,7 +303,7 @@ internal fun Modifier.angelGauge(
                     if (oil != null) drawOutline(outline, oil, alpha = grain)
                 }
             }
-            if (rim != null) drawOutline(outline, rim, style = stroke)
+            if (rimmed) drawOutline(outline, rim, style = stroke)
         }
     }
 }

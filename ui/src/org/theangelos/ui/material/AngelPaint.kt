@@ -34,11 +34,19 @@ class AngelPaint(
     val strokes: Brush?,
     val strokesAlpha: Float,
     val ring: Color?,
+    /** Keeps [idle] visible over a background as dark as itself. */
+    val edge: Brush?,
     val outline: Color?,
     val rim: Brush?,
     /** Text and icons on top of [active]. */
     val ink: Color,
 )
+
+/** A hair of light from above, for surfaces whose rim the user has turned off. */
+internal fun bareEdge(light: Color, strength: Float = 1f): Brush =
+    Brush.verticalGradient(
+        listOf(light.copy(alpha = 0.20f * strength), light.copy(alpha = 0.05f * strength))
+    )
 
 @Composable
 fun rememberAngelPaint(pigment: Color, enabled: Boolean = true): AngelPaint {
@@ -71,6 +79,10 @@ fun rememberAngelPaint(pigment: Color, enabled: Boolean = true): AngelPaint {
             strokes = oil.takeIf { fill == TileFill.OIL && style[AngelOptions.Grain] > 0 },
             strokesAlpha = style[AngelOptions.Grain] / 100f,
             ring = colors.textPrimary.copy(alpha = 0.22f * dim).takeIf { idle == TileIdle.RING },
+            edge =
+                bareEdge(colors.textPrimary, dim).takeIf {
+                    idle == TileIdle.FILLED && style[AngelOptions.Rim] == 0
+                },
             outline = pigment.takeIf { fill == TileFill.OUTLINE },
             rim = rim.takeIf { style[AngelOptions.Rim] > 0 },
             ink =
@@ -103,6 +115,7 @@ fun Modifier.angelPainted(
             val on = active().coerceIn(0f, 1f)
             if (idle && on < 1f) {
                 paint.idle?.let { drawOutline(outline, it, alpha = 1f - on) }
+                paint.edge?.let { drawOutline(outline, it, alpha = 1f - on, style = thin) }
                 paint.ring?.let { drawOutline(outline, it, alpha = 1f - on, style = thick) }
             }
             if (on > 0f) {

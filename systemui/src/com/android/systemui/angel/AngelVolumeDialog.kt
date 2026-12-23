@@ -23,11 +23,10 @@ import com.android.systemui.common.ui.compose.Icon
 import com.android.systemui.volume.dialog.sliders.ui.viewmodel.VolumeDialogOverscrollViewModel
 import com.android.systemui.volume.dialog.sliders.ui.viewmodel.VolumeDialogSliderViewModel
 import org.theangelos.ui.components.AngelPillar
-import org.theangelos.ui.settings.AngelOptions
-import org.theangelos.ui.settings.TilePalette
 import org.theangelos.ui.theme.AngelPigments
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.contentColorOn
+import org.theangelos.ui.theme.controlPigment
 
 /** The volume slider next to the buttons, painted like those of the control centre. */
 @Composable
@@ -43,8 +42,7 @@ fun AngelVolumeDialogSlider(
     val value = dragged ?: ((state.value - range.start) / span)
 
     AngelTheme {
-        val colorful = AngelTheme.style[AngelOptions.TileColors] == TilePalette.COLORFUL
-        val fill = if (colorful) AngelPigments.Sanguine else AngelTheme.colors.accent
+        val fill = controlPigment(AngelPigments.Sanguine)
         AngelPillar(
             value,
             onValueChange = { target ->

@@ -6,11 +6,15 @@
 package org.theangelos.ui.theme
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyle
 import org.theangelos.ui.settings.Pigment
+import org.theangelos.ui.settings.TilePalette
 
 /** The paint box of The Angel OS, named after what painters ground five centuries ago. */
 object AngelPigments {
@@ -39,6 +43,29 @@ object AngelPigments {
 /** Whichever ink reads better on [background]. */
 fun contentColorOn(background: Color): Color =
     if (background.luminance() > 0.2f) AngelPigments.Ink else AngelPigments.Chalk
+
+/** The color of a control whose own pigment is [own], in the palette the user picked. */
+@Composable
+fun controlPigment(own: Color): Color {
+    val accent = AngelTheme.colors.accent
+    return when (AngelTheme.style[AngelOptions.TileColors]) {
+        TilePalette.ACCENT -> accent
+        TilePalette.COLORFUL -> own
+        TilePalette.HARMONY -> remember(own, accent) { own.drawnTowards(accent) }
+    }
+}
+
+/** Stays on its side of [accent], but close to it on the wheel and not much lighter or darker. */
+private fun Color.drawnTowards(accent: Color): Color {
+    val from = FloatArray(3).also { android.graphics.Color.colorToHSV(toArgb(), it) }
+    val to = FloatArray(3).also { android.graphics.Color.colorToHSV(accent.toArgb(), it) }
+    // A gray has no hue to lean on.
+    if (to[1] < 0.08f) return Color.hsv(to[0], to[1], from[2])
+    val turn = (from[0] - to[0] + 540f) % 360f - 180f
+    val hue = (to[0] + turn * 0.22f + 360f) % 360f
+    val light = from[2] * 0.4f + to[2] * 0.6f
+    return Color.hsv(hue, (from[1] + to[1]) / 2, light)
+}
 
 /** The accent the user picked, before any theme is involved. */
 fun AngelStyle.accentColor(context: Context, dark: Boolean): Color =

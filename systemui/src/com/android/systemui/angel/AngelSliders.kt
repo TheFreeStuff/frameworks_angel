@@ -54,10 +54,10 @@ import org.theangelos.ui.components.AngelPillar
 import org.theangelos.ui.components.AngelText
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.SliderShape
-import org.theangelos.ui.settings.TilePalette
 import org.theangelos.ui.theme.AngelPigments
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.contentColorOn
+import org.theangelos.ui.theme.controlPigment
 
 /** Brightness. A tap switches automatic brightness. */
 @Composable
@@ -156,8 +156,7 @@ private fun AngelSlider(
 ) {
     val colors = AngelTheme.colors
     val style = AngelTheme.style
-    val fill =
-        if (style[AngelOptions.TileColors] == TilePalette.COLORFUL) pigment else colors.accent
+    val fill = controlPigment(pigment)
     // The icon sits where the fill starts, so its color follows whether the fill covers it.
     val covered = value > if (vertical) 0.14f else 0.09f
     val ink = if (covered) contentColorOn(fill) else colors.textPrimary

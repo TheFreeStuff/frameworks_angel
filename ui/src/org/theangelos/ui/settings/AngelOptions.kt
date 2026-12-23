@@ -109,6 +109,8 @@ enum class TilePalette {
     ACCENT,
     /** Each tile has its own pigment. */
     COLORFUL,
+    /** Each tile has its own pigment, drawn towards the accent. */
+    HARMONY,
 }
 
 enum class SliderLayout {
@@ -220,6 +222,7 @@ object AngelOptions {
     // Lock screen
     val LockColor = Choice("lock.ink", LockInk.CHALK, LockInk.entries)
     val LockBig = Toggle("lock.big", true)
+    val LockDepth = Toggle("lock.depth", true)
     val LockMedia = Toggle("lock.media", true).pinned()
     val ChargeScene = Toggle("lock.charge", true).pinned()
 
@@ -311,7 +314,8 @@ object AngelOptions {
             TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileColors, TileSize,
             TileIcon, TileLabels, TileLabelSize,
             NotificationCorners, NotificationGap, NotificationOpacity, NotificationText, MediaCorners,
-            MediaColors, HomeIcons, HomeNames, LockColor, LockBig, LockMedia, ChargeScene,
+            MediaColors, HomeIcons, HomeNames, LockColor, LockBig,
+            LockDepth, LockMedia, ChargeScene,
             HomeBlur, HomeMenuBlur, HomeMenuCorners, HomeDots, VolumeCorners, VolumeWidth, VolumeHeight,
             BarClock, BarClockSize, BarSeconds, BarIcons, BarBattery, BarBatterySize, BarPercent, BarInset, BarPulldown, BarSleep,
             HandleVisible, HandleWidth, HandleThickness, BackCorners, BackSize, BackArrow,
