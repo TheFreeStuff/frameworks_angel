@@ -179,7 +179,7 @@ object AngelOptions {
     // Color
     val Accent = Choice("color.pigment", Pigment.OCHRE, Pigment.entries)
     val Hue = Range("color.hue", 42, 0..359)
-    val Saturation = Range("color.saturation", 60, 0..100, tasteful = 40..80)
+    val Saturation = Range("color.saturation", 60, 0..100, tasteful = 25..58)
     val GroundTone = Choice("color.ground", Ground.OLIVE, Ground.entries)
     val SystemTint = Toggle("color.system", true).pinned()
     val Palette = Choice("color.palette", PaletteStyle.TONAL_SPOT, PaletteStyle.entries)

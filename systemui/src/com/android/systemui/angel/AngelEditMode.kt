@@ -78,7 +78,6 @@ fun AngelEditMode(
     // Moves show at once; the system confirms them later with new tiles.
     LaunchedEffect(tiles) { hanging.show(tiles) }
     val view = LocalView.current
-    val stored = remember(tiles) { tiles.filterNot { it.isCurrent } }
 
     AngelTheme {
         val style = AngelTheme.style
@@ -166,7 +165,7 @@ fun AngelEditMode(
                         weight = FontWeight.Bold,
                         font = AngelTheme.type.display,
                     )
-                    if (stored.isEmpty() && tiles.isNotEmpty()) {
+                    if (hanging.stored.isEmpty() && tiles.isNotEmpty()) {
                         AngelText(
                             stringResource(R.string.angel_edit_store_empty),
                             color = AngelTheme.colors.textSecondary,
@@ -174,7 +173,7 @@ fun AngelEditMode(
                     }
                 }
             }
-            items(stored, { it.tileSpec.spec }) { tile ->
+            items(hanging.stored, { it.tileSpec.spec }) { tile ->
                 EditTile(
                     tile,
                     onTap = {
@@ -210,15 +209,23 @@ private class Hanging(private val grid: LazyGridState) {
     var order by mutableStateOf(emptyList<EditTileViewModel>())
         private set
 
+    /** Changes together with [order]: a tile in both lists at once would crash the grid. */
+    var stored by mutableStateOf(emptyList<EditTileViewModel>())
+        private set
+
     var dragged by mutableStateOf<String?>(null)
         private set
 
     private var finger by mutableStateOf(Offset.Zero)
     private var grip = Offset.Zero
     private var moved = false
+    private var latest = emptyList<EditTileViewModel>()
 
     fun show(tiles: List<EditTileViewModel>) {
-        if (dragged == null) order = tiles.filter { it.isCurrent }
+        latest = tiles
+        if (dragged != null) return
+        order = tiles.filter { it.isCurrent }
+        stored = tiles.filterNot { it.isCurrent }
     }
 
     /** Lifts the tile under the finger, if there is one. */
@@ -249,7 +256,10 @@ private class Hanging(private val grid: LazyGridState) {
         val changed = dragged != null && moved
         dragged = null
         moved = false
-        return if (changed) order.map { it.tileSpec } else null
+        if (changed) return order.map { it.tileSpec }
+        // Catch up with what arrived in the meantime.
+        show(latest)
+        return null
     }
 
     /** From where the grid puts the lifted tile to where the finger holds it. */

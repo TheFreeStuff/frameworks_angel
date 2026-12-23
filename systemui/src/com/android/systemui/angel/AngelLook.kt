@@ -10,7 +10,9 @@ import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -35,6 +37,25 @@ object AngelLook {
         // Create the regular style first: asking for a weight of a missing family would
         // silently give the default font.
         return Typeface.create(Typeface.create(family, Typeface.NORMAL), CLOCK_WEIGHT, false)
+    }
+
+    private var battery: MutableFloatState? = null
+
+    /** Scale of the battery in the status bar. Compositions that read it follow its changes. */
+    fun batteryScale(context: Context): Float {
+        val state =
+            battery
+                ?: mutableFloatStateOf(1f).also { state ->
+                    battery = state
+                    val application = context.applicationContext ?: context
+                    val update = Runnable {
+                        val style = AngelStyles.current(application)
+                        state.floatValue = style[AngelOptions.BarBatterySize] / 100f
+                    }
+                    AngelStyles.addListener(application, update)
+                    update.run()
+                }
+        return state.floatValue
     }
 
     private const val CLOCK_WEIGHT = 700
