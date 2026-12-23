@@ -144,6 +144,8 @@ object AngelDepth {
             return if (name == USER) note else name.takeIf { it.matches(Regex("[a-z_]+")) }
         }
         if (lock >= 0) return null
+        // A live wallpaper has no file either, and only Angel Studio knows which figure is in it.
+        if (manager.wallpaperInfo != null) return null
         // Nobody has hung anything yet, so it is the painting the system came with.
         val file = manager.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)
         file?.close()

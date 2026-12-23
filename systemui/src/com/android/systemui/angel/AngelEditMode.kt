@@ -86,7 +86,8 @@ fun AngelEditMode(
             if (haptics) view.performHapticFeedback(effect)
         }
         LazyVerticalGrid(
-            GridCells.Fixed(style[AngelOptions.TileColumns]),
+            // With more, the names no longer fit.
+            GridCells.Fixed(style[AngelOptions.TileColumns].coerceAtMost(4)),
             modifier.fillMaxSize().pointerInput(viewModel, haptics) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { at ->
