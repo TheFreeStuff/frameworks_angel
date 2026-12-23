@@ -20,9 +20,10 @@ import android.os.Looper
 import android.os.SystemProperties
 import android.provider.Settings
 import android.util.Log
-import android.view.Display
 import android.view.View
 import android.view.ViewTreeObserver
+import com.android.systemui.Dependency
+import com.android.systemui.plugins.statusbar.StatusBarStateController
 import java.io.File
 import java.io.IOException
 import java.util.WeakHashMap
@@ -157,12 +158,13 @@ object AngelDepth {
         private val cuts = WeakHashMap<View, RectF>()
         private val zoom =
             root.resources.getFloat(com.android.internal.R.dimen.config_wallpaperMaxScale)
+        private val status = Dependency.get(StatusBarStateController::class.java)
         private val place = IntArray(2)
 
         override fun onPreDraw(): Boolean {
             val outline = outline
             // On the ambient display there is no painting to stand behind.
-            val figure = outline?.takeIf { root.display?.state == Display.STATE_ON }
+            val figure = outline?.takeUnless { status.isDozing }
             for (view in clock()) {
                 if (figure == null || view.width == 0) heal(view) else cut(view, figure)
             }

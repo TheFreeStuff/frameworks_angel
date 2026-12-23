@@ -79,7 +79,7 @@ object AngelCharging {
     }
 
     /** The same level the status bar shows. */
-    private fun batteryLevel(context: Context): Int? {
+    internal fun batteryLevel(context: Context): Int? {
         val battery =
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 ?: return null

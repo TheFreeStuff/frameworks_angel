@@ -249,6 +249,7 @@ object AngelOptions {
     val ControlGap = Range("control.gap", 12, 4..24, tasteful = 8..18)
     val ControlMargin = Range("control.margin", 16, 6..36, tasteful = 12..24)
     val ControlMascot = Toggle("control.mascot", true).pinned()
+    val ControlRemarks = Toggle("control.remarks", true).pinned()
 
     // Tiles
     val TileColumns = Range("tile.columns", 4, 3..6)
@@ -311,6 +312,7 @@ object AngelOptions {
             Corners, DialogCorners, Icons, IconOil, MotionSpeed, MotionBounce, SystemPace, Haptics,
             ControlEnabled, ControlOrder, Connections, ControlSliders, SliderForm, SliderPercent,
             ControlMirrored, ControlVolume, ControlGap, ControlMargin, ControlMascot,
+            ControlRemarks,
             TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileColors, TileSize,
             TileIcon, TileLabels, TileLabelSize,
             NotificationCorners, NotificationGap, NotificationOpacity, NotificationText, MediaCorners,

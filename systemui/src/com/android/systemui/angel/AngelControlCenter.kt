@@ -53,8 +53,10 @@ import com.android.systemui.qs.panels.ui.compose.TileListener
 import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.StatusBarState
+import java.util.Calendar
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import org.theangelos.ui.R as AngelR
 import org.theangelos.ui.components.AngelText
 import org.theangelos.ui.glass.angelSurface
 import org.theangelos.ui.mascot.AngelMascot
@@ -295,6 +297,9 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
                         )
                     running != null ->
                         Notice(running.model.text) { running.onClick(context, noExpandable()) }
+                    AngelTheme.style[AngelOptions.ControlMascot] &&
+                        AngelTheme.style[AngelOptions.ControlRemarks] ->
+                        Remark(awake = viewModel.isQsVisibleAndAnyShadeExpanded)
                 }
             }
             if (viewModel.statusBarState == StatusBarState.SHADE) {
@@ -341,6 +346,34 @@ private fun Critic(awake: Boolean) {
             },
         gaze,
         awake,
+    )
+}
+
+/** What the critic has to say, chosen again each time the panel opens. */
+@Composable
+private fun Remark(awake: Boolean) {
+    val context = LocalContext.current
+    var remark by remember { mutableStateOf("") }
+    LaunchedEffect(awake) {
+        if (!awake) return@LaunchedEffect
+        val battery = AngelCharging.batteryLevel(context) ?: 100
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val remarks =
+            when {
+                battery <= 15 -> AngelR.array.angel_panel_low
+                hour < 6 -> AngelR.array.angel_panel_night
+                hour < 12 -> AngelR.array.angel_panel_morning
+                hour < 20 -> AngelR.array.angel_panel_day
+                else -> AngelR.array.angel_panel_evening
+            }
+        remark = context.resources.getStringArray(remarks).random()
+    }
+    AngelText(
+        remark,
+        color = AngelTheme.colors.textSecondary,
+        size = 13.sp,
+        maxLines = 2,
+        font = AngelTheme.type.display,
     )
 }
 

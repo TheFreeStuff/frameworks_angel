@@ -35,4 +35,32 @@
         <item>Ni una gota más. Está perfecto, como yo.</item>
         <item>Lleno. Ya respiraré otro día.</item>
     </string-array>
+
+    <!-- Remarks of the critic in the control centre. They have to fit in a corner. -->
+    <string-array name="angel_panel_low">
+        <item>Date prisa. Me desvanezco.</item>
+        <item>Se acaba la pintura.</item>
+        <item>El cargador. Ya.</item>
+    </string-array>
+    <string-array name="angel_panel_night">
+        <item>El museo está cerrado.</item>
+        <item>Hasta yo duermo.</item>
+        <item>Baja la luz, por favor.</item>
+    </string-array>
+    <string-array name="angel_panel_morning">
+        <item>Muy pronto para botones.</item>
+        <item>Primero café. Luego el wifi.</item>
+        <item>Otra vez tú.</item>
+    </string-array>
+    <string-array name="angel_panel_day">
+        <item>Mirar, no tocar.</item>
+        <item>Ese estaba bien como estaba.</item>
+        <item>Estoy trabajando. Más o menos.</item>
+        <item>Con cuidado, que es óleo.</item>
+    </string-array>
+    <string-array name="angel_panel_evening">
+        <item>Cierro en diez minutos.</item>
+        <item>Hora del clarinete.</item>
+        <item>A este panel le va el silencio.</item>
+    </string-array>
 </resources>
