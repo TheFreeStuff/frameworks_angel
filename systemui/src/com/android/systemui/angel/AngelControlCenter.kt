@@ -86,7 +86,11 @@ fun ContentScope.AngelCompactControls(
         val all = viewModel.containerViewModel.tileGridViewModel.tileViewModels
         val columns = style[AngelOptions.TileColumns]
         val tiles = all.take(columns * style[AngelOptions.TileRowsCompact])
-        Column(modifier, Arrangement.spacedBy(style[AngelOptions.ControlGap].dp)) {
+        Column(
+            // Some air under the status bar.
+            modifier.padding(top = 8.dp),
+            Arrangement.spacedBy(style[AngelOptions.ControlGap].dp),
+        ) {
             TileRows(tiles, columns)
             media()
         }

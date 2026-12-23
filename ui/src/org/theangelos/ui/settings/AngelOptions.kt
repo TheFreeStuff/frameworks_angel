@@ -122,6 +122,23 @@ enum class SliderShape {
     BLOCK,
 }
 
+/** What the clock of the lock screen is painted with. */
+enum class LockInk {
+    /** The wallpaper decides. */
+    WALLPAPER,
+    ACCENT,
+    CHALK,
+    NAPLES,
+    LISA,
+    SANGUINE,
+}
+
+enum class MediaPigment {
+    /** The colors of the album cover, or the accent when there is none. */
+    COVER,
+    ACCENT,
+}
+
 enum class ConnectionLayout {
     /** Two wide plaques that also show the network or device in use. */
     PLAQUES,
@@ -200,6 +217,12 @@ object AngelOptions {
     val Weight = Choice("type.weight", LabelWeight.MEDIUM, LabelWeight.entries)
     val Capitals = Toggle("type.capitals", false)
 
+    // Lock screen
+    val LockColor = Choice("lock.ink", LockInk.CHALK, LockInk.entries)
+    val LockBig = Toggle("lock.big", true)
+    val LockMedia = Toggle("lock.media", true).pinned()
+    val ChargeScene = Toggle("lock.charge", true).pinned()
+
     // Shape and motion
     val Corners = Range("shape.corners", 100, 0..150, tasteful = 30..150)
     val DialogCorners = Range("shape.dialogs", 28, 0..48, tasteful = 8..40)
@@ -247,7 +270,11 @@ object AngelOptions {
     val NotificationText = Range("notification.text", 100, 80..150, step = 5, tasteful = 90..115)
     val MediaCorners = Range("notification.media", 28, 0..48)
 
+    val MediaColors = Choice("notification.media_color", MediaPigment.COVER, MediaPigment.entries)
+
     // Home screen
+    val HomeIcons = Range("home.icons", 100, 75..130, step = 5, tasteful = 90..115)
+    val HomeNames = Range("home.names", 100, 70..140, step = 5, tasteful = 90..110)
     val HomeBlur = Range("home.blur", 100, 0..200, step = 5, tasteful = 50..160)
     val HomeMenuBlur = Range("home.menu_blur", 100, 0..200, step = 5, tasteful = 50..160)
     val HomeMenuCorners = Range("home.menu_corners", 28, 0..40)
@@ -284,6 +311,7 @@ object AngelOptions {
             TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileColors, TileSize,
             TileIcon, TileLabels, TileLabelSize,
             NotificationCorners, NotificationGap, NotificationOpacity, NotificationText, MediaCorners,
+            MediaColors, HomeIcons, HomeNames, LockColor, LockBig, LockMedia, ChargeScene,
             HomeBlur, HomeMenuBlur, HomeMenuCorners, HomeDots, VolumeCorners, VolumeWidth, VolumeHeight,
             BarClock, BarClockSize, BarSeconds, BarIcons, BarBattery, BarBatterySize, BarPercent, BarInset, BarPulldown, BarSleep,
             HandleVisible, HandleWidth, HandleThickness, BackCorners, BackSize, BackArrow,

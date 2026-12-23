@@ -13,4 +13,26 @@
     <string name="angel_edit_remove">Remove</string>
     <string name="angel_edit_earlier">Move earlier</string>
     <string name="angel_edit_later">Move later</string>
+
+    <!-- Remarks of the critic while the battery charges -->
+    <string-array name="angel_charge_low">
+        <item>Barely enough for a sketch.</item>
+        <item>You waited until the last drop. How theatrical.</item>
+        <item>I have seen fuller inkwells.</item>
+    </string-array>
+    <string-array name="angel_charge_middle">
+        <item>Half a jar. Half a masterpiece.</item>
+        <item>Do not shake me. It is drying.</item>
+        <item>Paint up to the neck, as always.</item>
+    </string-array>
+    <string-array name="angel_charge_high">
+        <item>Careful with the varnish.</item>
+        <item>A generous coat, for once.</item>
+        <item>I can hardly see over the paint.</item>
+    </string-array>
+    <string-array name="angel_charge_full">
+        <item>Finished. Unplug it before someone signs it.</item>
+        <item>Not a drop more. It is perfect, like me.</item>
+        <item>Full. I will breathe some other day.</item>
+    </string-array>
 </resources>

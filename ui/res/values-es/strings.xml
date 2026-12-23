@@ -13,4 +13,26 @@
     <string name="angel_edit_remove">Quitar</string>
     <string name="angel_edit_earlier">Mover antes</string>
     <string name="angel_edit_later">Mover después</string>
+
+    <!-- Remarks of the critic while the battery charges -->
+    <string-array name="angel_charge_low">
+        <item>Apenas da para un boceto.</item>
+        <item>Has esperado hasta la última gota. Qué teatral.</item>
+        <item>He visto tinteros más llenos.</item>
+    </string-array>
+    <string-array name="angel_charge_middle">
+        <item>Medio bote. Media obra maestra.</item>
+        <item>No me muevas, que se está secando.</item>
+        <item>Pintura hasta el cuello, como siempre.</item>
+    </string-array>
+    <string-array name="angel_charge_high">
+        <item>Cuidado con el barniz.</item>
+        <item>Una capa generosa, por una vez.</item>
+        <item>Ya casi no veo por encima de la pintura.</item>
+    </string-array>
+    <string-array name="angel_charge_full">
+        <item>Terminado. Desenchúfalo antes de que alguien lo firme.</item>
+        <item>Ni una gota más. Está perfecto, como yo.</item>
+        <item>Lleno. Ya respiraré otro día.</item>
+    </string-array>
 </resources>

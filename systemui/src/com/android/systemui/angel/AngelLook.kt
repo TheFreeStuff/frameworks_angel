@@ -6,7 +6,9 @@
 package com.android.systemui.angel
 
 import android.app.ActivityThread
+import android.app.WallpaperColors
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -15,10 +17,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyles
+import org.theangelos.ui.settings.MediaPigment
 import org.theangelos.ui.settings.rememberAngelStyle
+import org.theangelos.ui.theme.accentColor
 
 /** What the parts of SystemUI that are not Compose need from the user's style. */
 object AngelLook {
@@ -56,6 +61,15 @@ object AngelLook {
                     update.run()
                 }
         return state.floatValue
+    }
+
+    /** What to mix the colors of the music player from. */
+    @JvmStatic
+    fun mediaColors(context: Context, cover: WallpaperColors?): WallpaperColors {
+        val style = AngelStyles.current(context)
+        if (cover != null && style[AngelOptions.MediaColors] == MediaPigment.COVER) return cover
+        val accent = style.accentColor(context, dark = true).toArgb()
+        return WallpaperColors(Color.valueOf(accent), null, null)
     }
 
     private const val CLOCK_WEIGHT = 700
