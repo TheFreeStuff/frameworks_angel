@@ -12,6 +12,9 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +29,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,16 +171,37 @@ private fun AngelSlider(
             colorFilter = ColorFilter.tint(ink),
         )
     }
-    val percent: @Composable (Modifier, Color) -> Unit = { place, color ->
+    // Written in two inks, which meet exactly where the paint ends.
+    val percent: @Composable BoxScope.(Alignment, PaddingValues) -> Unit = { place, margin ->
         if (style[AngelOptions.SliderPercent]) {
-            AngelText(
-                "${(value.coerceIn(0f, 1f) * 100).roundToInt()}",
-                place,
-                color = color,
-                size = 20.sp,
-                weight = FontWeight.Bold,
-                font = AngelTheme.type.display,
-            )
+            val shown = value.coerceIn(0f, 1f)
+            for (painted in listOf(true, false)) {
+                Box(
+                    Modifier.matchParentSize().drawWithContent {
+                        val edge = if (vertical) size.height * (1 - shown) else size.width * shown
+                        val before = painted != vertical
+                        clipRect(
+                            left = if (vertical || before) 0f else edge,
+                            top = if (!vertical || before) 0f else edge,
+                            right = if (vertical || !before) size.width else edge,
+                            bottom = if (!vertical || !before) size.height else edge,
+                        ) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                ) {
+                    AngelText(
+                        "${(shown * 100).roundToInt()}",
+                        Modifier.align(place)
+                            .padding(margin)
+                            .then(if (painted) Modifier.clearAndSetSemantics {} else Modifier),
+                        color = if (painted) contentColorOn(fill) else colors.textPrimary,
+                        size = 20.sp,
+                        weight = FontWeight.Bold,
+                        font = AngelTheme.type.display,
+                    )
+                }
+            }
         }
     }
     if (vertical) {
@@ -188,10 +215,7 @@ private fun AngelSlider(
             modifier,
             fill,
         ) {
-            percent(
-                Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
-                if (value > 0.86f) contentColorOn(fill) else colors.textPrimary,
-            )
+            percent(Alignment.TopCenter, PaddingValues(top = 20.dp))
             glyph(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp))
         }
     } else {
@@ -212,10 +236,7 @@ private fun AngelSlider(
             onValueChangeFinished = onValueChangeFinished,
         ) {
             glyph(Modifier.align(Alignment.CenterStart).padding(start = 18.dp))
-            percent(
-                Modifier.align(Alignment.CenterEnd).padding(end = 20.dp),
-                if (value > 0.9f) contentColorOn(fill) else colors.textPrimary,
-            )
+            percent(Alignment.CenterEnd, PaddingValues(end = 20.dp))
         }
     }
 }
