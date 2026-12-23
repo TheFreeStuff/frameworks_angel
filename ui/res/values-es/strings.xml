@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The Angel OS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="angel_edit_title">Colgar los botones</string>
+    <string name="angel_edit_hint">Mantén uno pulsado para moverlo. Tócalo para descolgarlo.</string>
+    <string name="angel_edit_store">En el almacén</string>
+    <string name="angel_edit_store_empty">Está todo expuesto. Quizá sea demasiado.</string>
+    <string name="angel_edit_done">Listo</string>
+    <string name="angel_edit_add">Añadir</string>
+    <string name="angel_edit_remove">Quitar</string>
+    <string name="angel_edit_earlier">Mover antes</string>
+    <string name="angel_edit_later">Mover después</string>
+</resources>

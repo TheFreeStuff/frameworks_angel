@@ -196,7 +196,7 @@ object AngelOptions {
     val DisplayFont = Choice("type.display", AngelTypeface.ALEGREYA, AngelTypeface.entries)
     val TextFont = Choice("type.text", AngelTypeface.ALEGREYA_SANS, AngelTypeface.entries)
     val LockFont = Choice("type.lock", AngelTypeface.ALEGREYA, AngelTypeface.entries)
-    val SystemFont = Choice("type.system", AngelTypeface.SYSTEM, AngelTypeface.entries).pinned()
+    val SystemFont = Choice("type.system", AngelTypeface.ALEGREYA_SANS, AngelTypeface.entries).pinned()
     val Weight = Choice("type.weight", LabelWeight.MEDIUM, LabelWeight.entries)
     val Capitals = Toggle("type.capitals", false)
 
@@ -245,7 +245,7 @@ object AngelOptions {
 
     val NotificationOpacity = Range("notification.opacity", 70, 10..100, step = 5, tasteful = 40..95)
     val NotificationText = Range("notification.text", 100, 80..150, step = 5, tasteful = 90..115)
-    val MediaCorners = Range("notification.media", 14, 0..40)
+    val MediaCorners = Range("notification.media", 28, 0..48)
 
     // Home screen
     val HomeBlur = Range("home.blur", 100, 0..200, step = 5, tasteful = 50..160)

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The Angel OS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="angel_edit_title">Hang the tiles</string>
+    <string name="angel_edit_hint">Hold one to move it. Tap it to take it down.</string>
+    <string name="angel_edit_store">In the storeroom</string>
+    <string name="angel_edit_store_empty">Everything is on display. It is a bit much.</string>
+    <string name="angel_edit_done">Done</string>
+    <string name="angel_edit_add">Add</string>
+    <string name="angel_edit_remove">Remove</string>
+    <string name="angel_edit_earlier">Move earlier</string>
+    <string name="angel_edit_later">Move later</string>
+</resources>

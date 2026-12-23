@@ -8,8 +8,15 @@ package com.android.systemui.angel
 import android.app.ActivityThread
 import android.content.Context
 import android.graphics.Typeface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyles
+import org.theangelos.ui.settings.rememberAngelStyle
 
 /** What the parts of SystemUI that are not Compose need from the user's style. */
 object AngelLook {
@@ -31,4 +38,12 @@ object AngelLook {
     }
 
     private const val CLOCK_WEIGHT = 700
+}
+
+/** The outline of the music player. */
+@Composable
+fun angelMediaShape(): Shape {
+    val style by rememberAngelStyle()
+    val corners = style[AngelOptions.MediaCorners]
+    return remember(corners) { RoundedCornerShape(corners.dp) }
 }

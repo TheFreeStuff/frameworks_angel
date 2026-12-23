@@ -111,7 +111,7 @@ private fun Context.resolve(provider: IconProvider): Icon =
         else -> Icon.Loaded(icon.getDrawable(this), null)
     }
 
-private fun tilePigment(spec: String): Color =
+internal fun tilePigment(spec: String): Color =
     when (spec) {
         "wifi",
         "internet" -> AngelPigments.Lapis
