@@ -61,7 +61,8 @@ object AngelGlyphs {
             "internet" -> R.drawable.angel_glyph_wifi
             "cell" -> R.drawable.angel_glyph_bars
             "bt" -> R.drawable.angel_glyph_bluetooth
-            "hotspot" -> R.drawable.angel_glyph_hotspot
+            "hotspot" -> R.drawable.angel_glyph_link
+            "airdrop" -> R.drawable.angel_glyph_airdrop
             "dnd",
             "modes_dnd" -> R.drawable.angel_glyph_moon
             "rotation" -> R.drawable.angel_glyph_rotation
@@ -78,7 +79,7 @@ object AngelGlyphs {
             "screenrecord" -> R.drawable.angel_glyph_record
             "mictoggle" -> R.drawable.angel_glyph_mic_off
             "cameratoggle" -> R.drawable.angel_glyph_camera_off
-            "vpn" -> R.drawable.angel_glyph_vpn
+            "vpn" -> R.drawable.angel_glyph_globe
             "controls" -> R.drawable.angel_glyph_home
             "wallet" -> R.drawable.angel_glyph_wallet
             "caffeine" -> R.drawable.angel_glyph_coffee
@@ -186,7 +187,7 @@ fun AngelGridButton(
                 .angelSwell(source)
                 .then(
                     if (inside) {
-                        val off = rest.copy(alpha = 0.16f)
+                        val off = rest.copy(alpha = 0.22f)
                         val lit = state.pigment
                         Modifier.drawWithCache {
                             val outline = CircleShape.createOutline(size, layoutDirection, this)

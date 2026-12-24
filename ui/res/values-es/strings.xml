@@ -63,7 +63,12 @@
         <item>Hora del clarinete.</item>
         <item>A este panel le va el silencio.</item>
     </string-array>
-    <string name="angel_not_playing">Sin reproducción</string>
+    <string name="angel_not_playing">Sin contenido</string>
+    <string name="angel_airdrop_off">Desactivado</string>
+    <string name="angel_airdrop_everyone">Todos</string>
+    <string name="angel_hotspot">Punto de acceso personal</string>
+    <string name="angel_vpn_on">Conectada</string>
+    <string name="angel_vpn_off">Desactivada</string>
     <string name="angel_add_control">Añadir un control</string>
     <string name="angel_resize">Cambiar el tamaño de</string>
     <string name="angel_search_controls">Buscar controles</string>
@@ -172,5 +177,5 @@
     <string name="angel_island_previous">Anterior</string>
     <string name="angel_island_play">Reproducir o pausar</string>
     <string name="angel_island_next">Siguiente</string>
-    <string name="angel_focus_control">Concentración</string>
+    <string name="angel_focus_control">Modos</string>
 </resources>

@@ -30,9 +30,9 @@ internal class CoverBehind(val sharp: Bitmap, val soft: Bitmap)
 internal class AngelPane(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val radius = 58 * density
-    private val depth = 32 * density
+    private val depth = 44 * density
     private val lens = RuntimeShader(LIP)
-    private val side = depth * SIDE
+    private val side = depth
     private val glass = Paint().apply { shader = lens }
     private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
     private val shade = Paint()
@@ -83,6 +83,15 @@ internal class AngelPane(context: Context) : View(context) {
                 else -> veil
             }
 
+    /** How much of the status bar is still seen through the glass, and how tall it is. */
+    var barSeen = 1f
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    var barHeight = 0f
+
     /** What was behind comes closer as it vanishes. */
     var opening = false
 
@@ -116,14 +125,19 @@ internal class AngelPane(context: Context) : View(context) {
         val open = (edge / h).coerceIn(0f, 1f)
         val wall = if (overWallpaper) 1f else veil
         if (!overWallpaper && veil > 0f) drawBackground(canvas, w, h)
-        if (!moved || edge <= 0f) return
+        if (edge <= 0f) return
 
-        // Outside it gets darker as the pane comes down; over the wallpaper it is the glass that is.
-        val outside = OUTSIDE * (open * 1.8f).coerceAtMost(1f) * (1f - wall)
-        val inside = INSIDE * ((1f - open) * 8f).coerceAtMost(1f) * wall
+        // What is outside stays as bright as it was. The glass darkens what is seen through it, much
+        // more while that is the home screen or an app than once it is the wallpaper.
+        val inside = DARK * (1f - wall) + INSIDE * ((1f - open) * 8f).coerceAtMost(1f) * wall
         shade.color = Color.BLACK
-        shade.alpha = (outside * 255).toInt()
-        canvas.drawRect(0f, edge, w, h, shade)
+        if (!moved) {
+            if (inside > 0f) {
+                shade.alpha = (inside * 255).toInt()
+                canvas.drawRect(0f, 0f, w, h, shade)
+            }
+            return
+        }
 
         val reach = (radius * REACH).coerceAtLeast(depth)
         val top = (edge - reach).coerceAtLeast(0f)
@@ -144,9 +158,10 @@ internal class AngelPane(context: Context) : View(context) {
         lens.setFloatUniform("size", w, edge)
         lens.setFloatUniform("radius", radius)
         lens.setFloatUniform("depth", depth)
-        lens.setFloatUniform("bend", 42 * density)
+        lens.setFloatUniform("bend", 58 * density)
         lens.setFloatUniform("mixed", wall)
-        lens.setFloatUniform("outside", outside)
+        lens.setFloatUniform("bar", barHeight)
+        lens.setFloatUniform("bare", 1f - barSeen)
         lens.setFloatUniform("inside", inside)
         lens.setFloatUniform("sees", if (sees) 1f else 0f)
         // Assigned again because a paint keeps the values it had when it got the shader.
@@ -190,10 +205,8 @@ internal class AngelPane(context: Context) : View(context) {
     }
 
     private companion object {
-        const val OUTSIDE = 0.4f
         const val INSIDE = 0.16f
-        /** The lip is much narrower along the sides than at the bottom. */
-        const val SIDE = 0.4f
+        const val DARK = 0.42f
         /** The corner is not an arc: it starts to turn earlier. */
         const val REACH = 1.5f
 
@@ -206,7 +219,8 @@ uniform float radius;
 uniform float depth;
 uniform float bend;
 uniform float mixed;
-uniform float outside;
+uniform float bar;
+uniform float bare;
 uniform float inside;
 uniform float sees;
 
@@ -222,6 +236,8 @@ float sheet(float2 p) {
 
 half3 see(float2 p) {
     half3 a = behind.eval(p).rgb;
+    // The status bar goes out: what is right under it takes its place.
+    if (bare > 0.0 && p.y < bar) a = mix(a, behind.eval(float2(p.x, bar)).rgb, half(bare));
     if (mixed <= 0.0) return a;
     return mix(a, wall.eval(p).rgb, half(mixed));
 }
@@ -229,7 +245,7 @@ half3 see(float2 p) {
 half4 main(float2 xy) {
     float d = sheet(xy);
     half cover = half(clamp(0.5 - d, 0.0, 1.0));
-    half4 far = half4(0.0, 0.0, 0.0, half(outside));
+    half4 far = half4(0.0);
     if (d > 0.5) return far;
     half4 clear = half4(0.0, 0.0, 0.0, half(inside));
     if (d < -depth) return clear;
@@ -237,18 +253,17 @@ half4 main(float2 xy) {
     float2 e = float2(1.0, 0.0);
     float2 n = float2(sheet(xy + e.xy) - sheet(xy - e.xy), sheet(xy + e.yx) - sheet(xy - e.yx));
     n /= max(length(n), 0.0001);
-    float wide = mix(0.4, 1.0, abs(n.y));
-    float t = clamp(1.0 + d / (depth * wide), 0.0, 1.0);
+    float t = clamp(1.0 + d / depth, 0.0, 1.0);
     if (t <= 0.0) return clear;
     float lift = 1.0 - sqrt(max(1.0 - t * t, 0.0));
-    float2 shift = n * lift * bend * wide;
+    float2 shift = n * lift * bend;
     float rim = smoothstep(-1.6, 0.0, d);
     half light = half(rim * (0.10 + 0.22 * abs(n.y)));
 
     half4 lip = clear;
     if (sees > 0.0) {
         // Colors only part where the glass is steepest.
-        float split = 0.16 * t * t;
+        float split = 0.09 * t * t;
         half3 c = see(xy - shift);
         if (t > 0.6) {
             c.r = see(xy - shift * (1.0 + split)).r;

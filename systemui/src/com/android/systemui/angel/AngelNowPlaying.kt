@@ -89,6 +89,10 @@ internal class AngelNowPlaying(context: Context) {
         return if (length > 0) now.coerceIn(0, length) else now.coerceAtLeast(0)
     }
 
+    fun seek(to: Long) {
+        controller?.transportControls?.seekTo(to)
+    }
+
     /** Opens the app at whatever is playing. */
     fun launch(context: Context) {
         val its = controller ?: return

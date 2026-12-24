@@ -18,6 +18,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -38,8 +39,8 @@ import kotlinx.coroutines.launch
 import org.theangelos.ui.settings.AngelStyles
 
 /**
- * The volume of iOS: a capsule of glass that comes out of the left edge, next to the buttons, and
- * gets thin after a moment to be out of the way.
+ * The volume of iOS: a capsule of glass that grows out of the left edge, next to the buttons. It is
+ * wide with the first press and gets thin with the next one, or after a moment.
  */
 object AngelVolume {
     private var bar: Bar? = null
@@ -120,6 +121,8 @@ object AngelVolume {
         private val filling = Part("level", { level }) { level = it }
         private val stretching = Part("stretch", { stretch }) { stretch = it }
         private val narrow = Runnable { widening.go(0f, 260f, 0.9f) }
+        private val relax = Runnable { stretching.go(0f, 300f, 0.9f) }
+        private var since = 0L
         private val gone = Runnable {
             if (isAttachedToWindow) windows.removeViewImmediate(this)
             bar = null
@@ -134,6 +137,7 @@ object AngelVolume {
             if (!isAttachedToWindow && parent == null) {
                 stream = active()
                 level = fraction()
+                since = SystemClock.uptimeMillis()
                 val params =
                     WindowManager.LayoutParams(
                         (74 * density).toInt(),
@@ -148,24 +152,28 @@ object AngelVolume {
                         PixelFormat.TRANSLUCENT,
                     )
                 params.gravity = Gravity.LEFT or Gravity.TOP
-                params.y = (148 * density).toInt()
+                params.y = (155 * density).toInt()
                 params.title = "AngelVolume"
                 params.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 params.fitInsetsTypes = 0
                 windows.addView(this, params)
                 controller.notifyVisible(true)
-                widening.go(1f, 260f, 0.9f)
+                wide = 1f
             } else {
+                // One press can ask for it twice.
+                val again = SystemClock.uptimeMillis() - since > 120
+                if (again && !held) widening.go(0f, 420f, 1f)
                 // Pushing against an end stretches it.
                 val now = fraction()
-                if (now >= 1f || now <= 0f) {
-                    stretch = if (now >= 1f) 1f else -1f
-                    stretching.go(0f, 380f, 0.5f)
+                if (again && (now >= 1f || now <= 0f)) {
+                    removeCallbacks(relax)
+                    stretching.go(if (now >= 1f) 1f else -1f, 300f, 1f)
+                    postDelayed(relax, 160)
                 }
             }
             removeCallbacks(gone)
-            leaving.go(1f, 320f, 0.82f)
+            leaving.go(1f, 480f, 1f)
             refresh()
             stay()
         }
@@ -200,19 +208,20 @@ object AngelVolume {
             super.onAttachedToWindow()
             frost =
                 viewRootImpl?.createBackgroundBlurDrawable()?.apply {
-                    setBlurRadius((26 * density).toInt())
-                    setColor(0x59303036)
+                    setBlurRadius((14 * density).toInt())
+                    setColor(0x1F8A8A92)
                 }
         }
 
         override fun onDraw(canvas: Canvas) {
-            val thin = 7 * density
-            val broad = 47 * density
-            val w = thin + (broad - thin) * wide.coerceIn(0f, 1.15f)
-            val h = (148 + 8 * abs(stretch)) * density
-            val at = 9 * density + 5 * density * wide
-            val x = -broad - 6 * density + (at + broad + 6 * density) * out
-            val top = 21 * density - if (stretch > 0) stretch * 8 * density else 0f
+            // It is born at the edge and grows to its place.
+            val born = out.coerceIn(0f, 1f)
+            val broad = wide.coerceIn(0f, 1f)
+            val w = (8.5f + 28.5f * broad) * density * born
+            if (w < 1f) return
+            val h = (142 - 8 * broad + 13 * abs(stretch)) * density * (0.85f + 0.15f * born)
+            val x = (4 + 6 * broad) * density * born
+            val top = (21 + 8 * broad - 13 * stretch.coerceAtLeast(0f)) * density
             shape.set(x, top, x + w, top + h)
             val radius = w / 2
             (frost as? BackgroundBlurDrawable)?.let {
@@ -225,28 +234,38 @@ object AngelVolume {
             canvas.save()
             canvas.clipPath(clip)
             fill.shader = null
-            fill.color = 0x2EFFFFFF
+            fill.color = 0x14FFFFFF
             canvas.drawRect(shape, fill)
             fill.color = Color.WHITE
             canvas.drawRect(shape.left, shape.bottom - h * level.coerceIn(0f, 1f), shape.right, shape.bottom, fill)
             canvas.restore()
-            line.strokeWidth = density
+            line.strokeWidth = density * 0.7f
             line.shader =
                 LinearGradient(
                     shape.left, shape.top, shape.right, shape.bottom,
-                    intArrayOf(0x99FFFFFF.toInt(), 0x1FFFFFFF, 0x1FFFFFFF, 0x73FFFFFF),
+                    intArrayOf(0x4DFFFFFF, 0x14FFFFFF, 0x14FFFFFF, 0x40FFFFFF),
                     floatArrayOf(0f, 0.35f, 0.65f, 1f), Shader.TileMode.CLAMP,
                 )
             shape.inset(density / 2, density / 2)
             canvas.drawRoundRect(shape, radius, radius, line)
             line.shader = null
-            val seen = ((wide - 0.55f) / 0.45f).coerceIn(0f, 1f)
-            if (seen > 0f) symbol(canvas, shape.centerX(), shape.bottom - 23 * density, seen)
+            val seen = ((wide - 0.55f) / 0.45f).coerceIn(0f, 1f) * born
+            if (seen > 0f) {
+                // White over the glass and grey over what is filled, also when the line cuts it.
+                val edge = top + h * (1f - level.coerceIn(0f, 1f))
+                canvas.save()
+                canvas.clipRect(0f, 0f, width.toFloat(), edge)
+                symbol(canvas, x + w / 2, top + h - 22 * density, seen, Color.WHITE)
+                canvas.restore()
+                canvas.save()
+                canvas.clipRect(0f, edge, width.toFloat(), height.toFloat())
+                symbol(canvas, x + w / 2, top + h - 22 * density, seen, 0xFF7C7C82.toInt())
+                canvas.restore()
+            }
         }
 
-        private fun symbol(canvas: Canvas, x: Float, y: Float, seen: Float) {
-            val u = density * 0.95f
-            val color = if (level > 0.16f) 0xFF7C7C82.toInt() else Color.WHITE
+        private fun symbol(canvas: Canvas, x: Float, y: Float, seen: Float, color: Int) {
+            val u = density * 0.8f
             fill.color = color
             fill.alpha = (255 * seen).toInt()
             line.color = color
@@ -299,7 +318,7 @@ object AngelVolume {
                     controller.setActiveStream(stream, false)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val wanted = downLevel + (downY - event.y) / (148 * density)
+                    val wanted = downLevel + (downY - event.y) / (142 * density)
                     filling.spring.cancel()
                     level = wanted.coerceIn(0f, 1f)
                     stretch = ((wanted - level) * 1.4f).coerceIn(-1f, 1f)

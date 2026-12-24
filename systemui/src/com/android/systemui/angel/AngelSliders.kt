@@ -11,10 +11,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,18 +31,29 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,17 +65,18 @@ import com.android.systemui.brightness.ui.viewmodel.Drag
 import com.android.systemui.res.R
 import com.android.systemui.util.policy.PolicyRestriction
 import kotlin.math.roundToInt
-import org.theangelos.ui.theme.AngelSignals
-import org.theangelos.ui.settings.TilePalette
-import org.theangelos.ui.settings.PartInk
-import org.theangelos.ui.settings.ControlLayout
 import org.theangelos.ui.R as AngelR
 import org.theangelos.ui.components.AngelBarSlider
+import org.theangelos.ui.components.AngelGlyph
 import org.theangelos.ui.components.AngelPillar
 import org.theangelos.ui.components.AngelText
 import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.ControlLayout
+import org.theangelos.ui.settings.PartInk
 import org.theangelos.ui.settings.SliderShape
+import org.theangelos.ui.settings.TilePalette
 import org.theangelos.ui.theme.AngelPigments
+import org.theangelos.ui.theme.AngelSignals
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.contentColorOn
 import org.theangelos.ui.theme.controlPigment
@@ -166,6 +183,78 @@ internal fun AngelVolume(
         bare = bare,
         onHold = onHold,
     )
+}
+
+/** The volume lying down, between its two loudspeakers. */
+@Composable
+internal fun AngelVolumeLine(modifier: Modifier = Modifier) {
+    val volume = rememberMediaVolume()
+    val ink = AngelTheme.colors.textPrimary
+    Row(modifier, Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        AngelGlyph(AngelR.drawable.angel_glyph_speaker, ink, Modifier.size(17.dp))
+        AngelLine(
+            { volume.fraction },
+            stringResource(R.string.stream_music),
+            Modifier.weight(1f),
+            thick = 8.dp,
+            onValueChange = volume::drag,
+            onValueChangeFinished = volume::settle,
+        )
+        AngelGlyph(AngelR.drawable.angel_glyph_volume, ink, Modifier.size(19.dp))
+    }
+}
+
+/** A line that fills up, and that follows the finger from wherever it is touched. */
+@Composable
+internal fun AngelLine(
+    value: () -> Float,
+    description: String,
+    modifier: Modifier,
+    thick: Dp,
+    enabled: Boolean = true,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val ink = AngelTheme.colors.textPrimary
+    val read by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onValueChange)
+    val finish by rememberUpdatedState(onValueChangeFinished)
+    Canvas(
+        modifier
+            .height(28.dp)
+            .semantics {
+                contentDescription = description
+                progressBarRangeInfo = ProgressBarRangeInfo(read().coerceIn(0f, 1f), 0f..1f)
+                if (enabled) {
+                    setProgress {
+                        change(it.coerceIn(0f, 1f))
+                        finish()
+                        true
+                    }
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                var at = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { at = read() },
+                    onDragEnd = { finish() },
+                    onDragCancel = { finish() },
+                ) { touch, by ->
+                    touch.consume()
+                    at += by / size.width
+                    change(at.coerceIn(0f, 1f))
+                }
+            }
+    ) {
+        val tall = thick.toPx()
+        val top = (size.height - tall) / 2
+        val round = CornerRadius(tall / 2)
+        drawRoundRect(ink.copy(alpha = 0.42f), Offset(0f, top), Size(size.width, tall), round)
+        clipRect(right = size.width * read().coerceIn(0f, 1f)) {
+            drawRoundRect(ink, Offset(0f, top), Size(size.width, tall), round)
+        }
+    }
 }
 
 @Composable

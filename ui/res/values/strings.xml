@@ -70,6 +70,14 @@
     <string name="angel_control_brightness">Brightness</string>
     <string name="angel_control_volume">Volume</string>
     <string name="angel_remove">Remove</string>
+    <string name="angel_airdrop">AirDrop</string>
+    <string name="angel_airdrop_off">Receiving Off</string>
+    <string name="angel_airdrop_everyone">Everyone</string>
+    <string name="angel_airplay">AirPlay</string>
+    <string name="angel_hotspot">Personal Hotspot</string>
+    <string name="angel_vpn">VPN</string>
+    <string name="angel_vpn_on">Connected</string>
+    <string name="angel_vpn_off">Not Connected</string>
     <string name="angel_page_favorites">Favorites</string>
     <string name="angel_page_player">Music</string>
     <string name="angel_page_links">Connections</string>

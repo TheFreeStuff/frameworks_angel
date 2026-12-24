@@ -257,7 +257,7 @@ private fun Handles(
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             val line = 2.dp.toPx()
-            val radius = if (big) 38.dp.toPx() else size.minDimension / 2
+            val radius = if (big) 34.dp.toPx() else size.minDimension / 2
             drawRoundRect(
                 Color.White.copy(alpha = 0.62f),
                 Offset(line / 2, line / 2),

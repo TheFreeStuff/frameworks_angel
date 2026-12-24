@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -23,6 +24,8 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.dp
 
 /**
  * Glass does not get darker when the screen behind it does: the light goes through it. So the shade
@@ -57,12 +60,35 @@ val LocalAngelHoles = compositionLocalOf<AngelHoles?> { null }
 val LocalAngelHoleAlpha = compositionLocalOf<() -> Float> { { 1f } }
 
 /** Goes under all of the glass. [watch] reads whatever moves the pieces without a new layout. */
-fun Modifier.punchHoles(holes: AngelHoles, strength: Float, watch: () -> Unit): Modifier =
+fun Modifier.punchHoles(
+    holes: AngelHoles,
+    strength: Float,
+    /** How dark the top of the screen gets, where the network is written. */
+    dusk: () -> Float = { 0f },
+    watch: () -> Unit,
+): Modifier =
     onGloballyPositioned { holes.root = it }
         .drawBehind {
             holes.watch()
             watch()
             val root = holes.root?.takeIf { it.isAttached } ?: return@drawBehind
+            val dark = dusk().coerceIn(0f, 1f)
+            if (dark > 0f) {
+                val up = root.positionInWindow()
+                val wide = size.width + 2 * up.x
+                val deep = 300.dp.toPx()
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = dark),
+                        0.35f to Color.Black.copy(alpha = dark * 0.8f),
+                        1f to Color.Transparent,
+                        startY = -up.y,
+                        endY = deep - up.y,
+                    ),
+                    Offset(-up.x, -up.y),
+                    Size(wide, deep),
+                )
+            }
             for (hole in holes.all) {
                 val place = hole.place?.takeIf { it.isAttached } ?: continue
                 val shape = hole.shape ?: continue
@@ -111,4 +137,4 @@ internal fun glassEdge(size: Size, shine: Float): Brush {
 }
 
 /** What the glass itself adds to the light that goes through. */
-internal val ClearGlass = Color.White.copy(alpha = 0.07f)
+internal val ClearGlass = Color.White.copy(alpha = 0.22f)

@@ -47,9 +47,9 @@ object AngelPanel {
     internal var pull by mutableFloatStateOf(0f)
         private set
 
-    /** How dark and how blurred it is behind. It is all there almost from the start. */
+    /** How dark and how blurred it is behind, which grows with the finger until the grid comes. */
     @JvmStatic
-    var reach = 1f
+    var reach by mutableFloatStateOf(1f)
         private set
 
     private var opening = true
@@ -73,7 +73,8 @@ object AngelPanel {
             leaving = 0f
             if (at <= 0f) opening = true
             if (opening) {
-                presence = if (at > CALL / 3) 1f else 0f
+                // Once there it does not blink if the finger trembles.
+                presence = if (at > CALL * (if (presence > 0f) 0.7f else 1f)) 1f else 0f
                 pull = if (tracking) (at - CALL).coerceAtLeast(0f) else 0f
                 reach = (at / CALL).coerceIn(0f, 1f)
             } else {
@@ -112,7 +113,7 @@ object AngelPanel {
     }
 
     /** This much of the screen brings the grid. */
-    private const val CALL = 0.07f
+    private const val CALL = 0.11f
 
     /** Told whether the grid covers the screen, as there is no home bar on it. */
     private val bars = mutableListOf<Consumer<Boolean>>()
@@ -148,6 +149,9 @@ object AngelPanel {
 
     /** Goes one step back, if the grid is there to do it. */
     @JvmField var onBack: Runnable? = null
+
+    /** Whether the wallpaper is as it is, neither dark nor blurred, behind the passcode. */
+    @JvmStatic fun isBare(): Boolean = cover?.isBare == true
 
     /** Returns whether the grid has dealt with it. */
     @JvmStatic fun goBack(): Boolean = onBack?.run() != null

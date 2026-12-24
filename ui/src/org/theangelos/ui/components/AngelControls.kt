@@ -108,6 +108,13 @@ class AngelTileState(
             label, detail, description, stateDescription, active, enabled, toggle, pigment,
             onClick, onLongClick, onOpen, ink, form, seed, frame,
         )
+
+    /** The same with a name that says it better than the one of Android. */
+    fun named(label: String) =
+        AngelTileState(
+            label, detail, description, stateDescription, active, enabled, toggle, pigment,
+            onClick, onLongClick, onOpen, ink, form, seed, frame,
+        )
 }
 
 typealias AngelFrame =

@@ -26,7 +26,9 @@ import android.view.IWindowManager
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.PathInterpolator
+import android.view.WindowManager
+import android.view.WindowManagerGlobal
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.window.ScreenCapture
 import android.window.ScreenCaptureInternal
@@ -69,6 +71,7 @@ import com.android.systemui.statusbar.policy.KeyguardStateController
 import dagger.Lazy
 import java.util.concurrent.Executor
 import javax.inject.Inject
+import kotlin.math.exp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.theangelos.ui.settings.AngelOptions
@@ -233,6 +236,7 @@ constructor(
                     if (isLock != lock) {
                         isLock = lock
                         if (lock) stopLeaving()
+                        if (lock) followBar(true)
                         refresh()
                     }
                     arrange()
@@ -335,7 +339,7 @@ constructor(
         val before = fraction
         fraction = now
         AngelIsland.panel(now > 0f)
-        if (enabled && !isLock) follow(before, now)
+        if (enabled && !isLock) follow(before, now) else followBar(true)
         if (before > 0f && now == 0f) AngelPanel.hidesNotices = false
         arrange()
     }
@@ -346,7 +350,11 @@ constructor(
      * almost gone again.
      */
     private fun follow(before: Float, now: Float) {
-        if (AngelPanel.hidesNotices) return
+        if (AngelPanel.hidesNotices) {
+            followBar(true)
+            return
+        }
+        followBar(now * window.height < BAR_GOES * context.resources.displayMetrics.density)
         if (before == 0f) {
             arrived = false
             closing = false
@@ -399,6 +407,33 @@ constructor(
         veil = now
         pane.veil = now
     }
+
+    /** The status bar is seen through the glass, bent, until the glass has come down a little. */
+    private fun followBar(on: Boolean) {
+        if (on == barOn) return
+        barOn = on
+        val view =
+            barView
+                ?: WindowManagerGlobal.getInstance().windowViews.firstOrNull {
+                    (it.layoutParams as? WindowManager.LayoutParams)?.title?.toString() == "StatusBar"
+                }
+        barView = view
+        pane.barHeight = view?.height?.toFloat() ?: 0f
+        barFade?.cancel()
+        barFade =
+            ValueAnimator.ofFloat(pane.barSeen, if (on) 1f else 0f).apply {
+                duration = BAR_FADE
+                addUpdateListener {
+                    pane.barSeen = it.animatedValue as Float
+                    view?.alpha = pane.barSeen
+                }
+                start()
+            }
+    }
+
+    private var barOn = true
+    private var barView: View? = null
+    private var barFade: ValueAnimator? = null
 
     /** The glass bends what is behind, and for that it needs to have it. */
     private fun takePicture() {
@@ -496,16 +531,41 @@ constructor(
         slide = y
     }
 
-    /** The lock is open: the cover goes up and leaves the home screen in sight. */
+    /**
+     * The lock is open: the cover goes on up, slower and slower, until the home screen can be seen,
+     * and then it goes away while the icons arrive.
+     */
     private fun leave() {
         if (!enabled || !isLock || leaving != null || !isShown) return
+        if (!waiting) {
+            waiting = true
+            unlockAnimation.get().addKeyguardUnlockAnimationListener(homeListener)
+        }
+        homeSeen = false
         val from = face.translationY
+        val rest = from + window.height
+        var gone = -1f
+        var start = from
         leaving =
-            ValueAnimator.ofFloat(from, -window.height.toFloat()).apply {
-                duration = 380
-                interpolator = PathInterpolator(0.3f, 0f, 0.1f, 1f)
+            ValueAnimator.ofFloat(0f, LONGEST_LEAVE).apply {
+                duration = (LONGEST_LEAVE * 1000).toLong()
+                interpolator = LinearInterpolator()
                 addUpdateListener {
-                    place(it.animatedValue as Float)
+                    val time = it.animatedValue as Float
+                    if (gone < 0f && (homeSeen || time >= PATIENCE)) {
+                        gone = time
+                        start = face.translationY
+                    }
+                    if (gone < 0f) {
+                        place(from - rest * 0.45f * (1f - exp(-time / 0.11f)))
+                    } else {
+                        val done = ((time - gone) / LAST_STRETCH).coerceIn(0f, 1f)
+                        place(start - (start + window.height) * done * (0.4f + 0.6f * done))
+                        if (done == 1f) {
+                            it.cancel()
+                            return@addUpdateListener
+                        }
+                    }
                     moveHomeBar(true)
                 }
                 addListener(
@@ -519,6 +579,25 @@ constructor(
                 start()
             }
     }
+
+    /** The passcode goes straight on the wallpaper, without anything that hides it. */
+    internal val isBare
+        get() = enabled && isLock
+
+    private var waiting = false
+    private var homeSeen = false
+
+    private val homeListener =
+        object : KeyguardUnlockAnimationController.KeyguardUnlockAnimationListener {
+            override fun onUnlockAnimationStarted(
+                playingCannedAnimation: Boolean,
+                isWakeAndUnlockNotFromDream: Boolean,
+                unlockAnimationStartDelay: Long,
+                unlockAnimationDuration: Long,
+            ) {
+                homeSeen = true
+            }
+        }
 
     private fun stopLeaving() {
         leaving?.cancel()
@@ -830,10 +909,18 @@ constructor(
     }
 
     private companion object {
+        /** Seconds the cover waits for the home screen, and takes to go once it is there. */
+        const val PATIENCE = 0.6f
+        const val LAST_STRETCH = 0.13f
+        const val LONGEST_LEAVE = 1f
+
         const val ICON = 132
         const val PICTURE_SCALE = 0.75f
         /** From here on the cover is considered to be in place. */
         const val ARRIVAL = 0.975f
+        /** How far down the glass is, in dp, when the status bar goes out, and how long it takes. */
+        const val BAR_GOES = 75f
+        const val BAR_FADE = 130L
         /** The part of the way back in which the wallpaper vanishes. */
         const val VEIL_START = 0.24f
         const val VEIL_END = 0.04f
