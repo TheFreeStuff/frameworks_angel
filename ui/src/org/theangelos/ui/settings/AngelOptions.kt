@@ -186,16 +186,6 @@ enum class ControlLayout {
     GRID,
 }
 
-/** How much room the connections take in the grid. */
-enum class LinkSize {
-    /** A single module, two cells wide. */
-    SMALL,
-    /** One pill for each, with its name. */
-    PILLS,
-    /** Cards for the ones used most and long pills for the rest. */
-    LARGE,
-}
-
 enum class SwitchForm {
     /** A frame that fills with paint. */
     FRAME,
@@ -220,6 +210,13 @@ enum class IconMask {
     HEXAGON,
     LEAF,
     DROP,
+}
+
+/** When the island around the camera is seen. */
+enum class IslandShow {
+    ALWAYS,
+    ACTIVE,
+    OFF,
 }
 
 /** Ordinals are the values LineageOS stores. */
@@ -262,6 +259,8 @@ object AngelOptions {
     val Blur = Range("material.blur", 100, 0..200, step = 5, tasteful = 50..160)
     val Veil = Range("material.veil", 62, 0..100, tasteful = 45..85)
     val Opacity = Range("material.opacity", 72, 10..100, tasteful = 45..95)
+    /** Of the glass of the iOS theme, from clear to tinted. Everything made of glass follows it. */
+    val GlassTint = Range("material.tint", 0, 0..100).pinned()
     val Grain = Range("material.grain", 70, 0..100, tasteful = 30..100)
     val StrokeSize = Range("material.stroke", 100, 40..250, step = 5, tasteful = 60..180)
     val StrokeAngle = Range("material.angle", 0, 0..175, step = 5)
@@ -280,7 +279,7 @@ object AngelOptions {
     val LockColor = Choice("lock.ink", LockInk.CHALK, LockInk.entries)
     val LockBig = Toggle("lock.big", true)
     /** In dp, for the figures that grow taller without growing wider. */
-    val LockHeight = Range("lock.height", 150, 100..270, step = 5)
+    val LockHeight = Range("lock.height", 150, 80..270, step = 5)
     val LockDepth = Toggle("lock.depth", true)
     val LockMedia = Toggle("lock.media", true).pinned()
     val ChargeScene = Toggle("lock.charge", true).pinned()
@@ -302,7 +301,6 @@ object AngelOptions {
     // Control centre
     val ControlEnabled = Toggle("control.enabled", true).pinned()
     val Layout = Choice("control.layout", ControlLayout.STACK, ControlLayout.entries).pinned()
-    val Links = Choice("control.links", LinkSize.SMALL, LinkSize.entries).pinned()
     val ControlOrder = Order("control.order", ControlModule.entries)
     val Connections =
         Choice("control.connections", ConnectionLayout.PLAQUES, ConnectionLayout.entries)
@@ -376,15 +374,16 @@ object AngelOptions {
     // Back gesture
     val BackCorners = Range("back.corners", 24, 0..24)
     val BackSize = Range("back.size", 48, 32..72, step = 2, tasteful = 40..60)
+    val Island = Choice("bar.island", IslandShow.ALWAYS, IslandShow.entries).pinned()
     val BackArrow = Range("back.arrow", 4, 1..9, tasteful = 2..6)
 
     val all: List<AngelOption<*>> =
         listOf(
             Accent, Hue, Saturation, GroundTone, SystemTint, Palette,
-            Blur, Veil, Opacity, Grain, StrokeSize, StrokeAngle, Rim, Tier,
+            Blur, Veil, Opacity, GlassTint, Grain, StrokeSize, StrokeAngle, Rim, Tier,
             DisplayFont, TextFont, LockFont, SystemFont, Weight, Capitals,
             Corners, DialogCorners, MenuCorners, SwitchCorners, SwitchStyle, Icons, IconOil, MotionSpeed, MotionBounce, MotionPress, SystemPace, Haptics,
-            ControlEnabled, Layout, Links, ControlOrder, Connections, PlaqueTouch, ControlSliders, SliderForm, InkBrightness, InkVolume, SliderPercent,
+            ControlEnabled, Layout, ControlOrder, Connections, PlaqueTouch, ControlSliders, SliderForm, InkBrightness, InkVolume, SliderPercent,
             ControlMirrored, ControlVolume, ControlHeight, ControlGap, ControlMargin, ControlMascot,
             ControlRemarks,
             TileColumns, TileRowsCompact, TileForm, TileStyle, TileOff, TileLine, TileTilt, TileColors, TileSize,
@@ -394,7 +393,7 @@ object AngelOptions {
             LockDepth, LockMedia, ChargeScene,
             HomeBlur, HomeMenuBlur, HomeMenuCorners, HomeDots, VolumeCorners, VolumeWidth, VolumeHeight,
             BarClock, BarClockSize, BarSeconds, BarIcons, BarBattery, BarBatterySize, BarPercent, BarInset, BarPulldown, BarSleep,
-            HandleVisible, HandleWidth, HandleThickness, BackCorners, BackSize, BackArrow,
+            HandleVisible, HandleWidth, HandleThickness, BackCorners, BackSize, BackArrow, Island,
         )
 
     val combinations: BigInteger

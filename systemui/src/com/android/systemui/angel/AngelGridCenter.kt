@@ -8,25 +8,17 @@ package com.android.systemui.angel
 import android.app.StatusBarManager
 import android.content.Context
 import android.telephony.TelephonyManager
+import android.view.View
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -61,24 +53,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,15 +98,11 @@ import org.theangelos.ui.components.AngelTileState
 import org.theangelos.ui.components.angelCrystal
 import org.theangelos.ui.components.angelSwell
 import org.theangelos.ui.settings.AngelOptions
-import org.theangelos.ui.settings.AngelSettings
-import org.theangelos.ui.settings.LinkSize
 import org.theangelos.ui.theme.AngelTheme
 
 private val LinkSpecs = listOf("airplane", "wifi", "internet", "cell", "bt", "hotspot")
-private val FocusSpecs = listOf("dnd", "modes_dnd")
 private val CardShape = RoundedCornerShape(38.dp)
 private val PillShape = RoundedCornerShape(50)
-private const val COLUMNS = 4
 
 /** Air at the sides, on top of the margin of the panel. The page glyphs live in it. */
 private val GRID_INSET = 13.dp
@@ -146,8 +127,6 @@ internal fun AngelGridCenter(
         remember(tiles) {
             LinkSpecs.mapNotNull { spec -> tiles.firstOrNull { it.spec.spec == spec } }
         }
-    val focus = remember(tiles) { tiles.firstOrNull { it.spec.spec in FocusSpecs } }
-    val loose = remember(tiles, links, focus) { tiles - links.toSet() - setOfNotNull(focus) }
     val gap = Arrangement.spacedBy(style[AngelOptions.ControlGap].dp)
     // Everything arrives at once: it slides down the last stretch and stops without bouncing.
     val arrival =
@@ -156,7 +135,27 @@ internal fun AngelGridCenter(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
-    var arranging by remember { mutableStateOf(false) }
+    var arranging by AngelControls::arranging
+    remember { AngelControls.load(context) }
+    val placed = AngelControls.modules
+    val shown =
+        remember(tiles, placed) { AngelControls.shown(tiles.map { it.spec.spec }, LinkSpecs) }
+            .filter { it.id != AngelControls.BRIGHTNESS || viewModel.isBrightnessSliderVisible }
+    // While arranging, the line of icons leaves and the grid takes its place.
+    val lift = animateFloatAsState(if (arranging) 1f else 0f, spring(0.9f, 300f), label = "lift")
+    LaunchedEffect(view) {
+        snapshotFlow { lift.value }
+            .collect {
+                view.rootView
+                    .findViewById<View>(R.id.split_shade_status_bar)
+                    ?.transitionAlpha = 1f - it.coerceIn(0f, 1f)
+            }
+    }
+    DisposableEffect(view) {
+        onDispose {
+            view.rootView.findViewById<View>(R.id.split_shade_status_bar)?.transitionAlpha = 1f
+        }
+    }
     val pager = rememberPagerState { GridPage.entries.size }
     val visible = viewModel.isQsVisibleAndAnyShadeExpanded
     LaunchedEffect(visible) {
@@ -225,13 +224,17 @@ internal fun AngelGridCenter(
             },
             gap,
         ) {
-            Column(Modifier.graphicsLayer { alpha = arrival.value.coerceIn(0f, 1f) }) {
+            Column(
+                Modifier.graphicsLayer {
+                    alpha = arrival.value.coerceIn(0f, 1f) * (1f - lift.value.coerceIn(0f, 1f))
+                }
+            ) {
                 TopButtons(viewModel, Modifier, arranging) { arranging = !arranging }
                 Operator(Modifier.height(22.dp).offset(y = (-6).dp).padding(start = 8.dp))
             }
             VerticalPager(
                 pager,
-                Modifier.fillMaxWidth().height(height).arriving(arrival).softEdges(pager),
+                Modifier.fillMaxWidth().height(height).arriving(arrival, lift).softEdges(pager),
                 pageSpacing = 40.dp,
                 beyondViewportPageCount = 1,
                 // A short flick is enough.
@@ -247,8 +250,33 @@ internal fun AngelGridCenter(
                 ) {
                     when (GridPage.entries[index]) {
                         GridPage.FAVORITES ->
-                            Favorites(viewModel, links, focus, loose, arranging, gap) {
-                                expanded = true
+                            ControlGrid(
+                                shown,
+                                arranging,
+                                style[AngelOptions.ControlGap].dp,
+                                onLeave = { arranging = false },
+                                onRemove = { id ->
+                                    AngelControls.remove(context, shown, id)
+                                    val tile = tiles.firstOrNull { it.spec.spec == id }
+                                    // The connections still need theirs.
+                                    if (tile != null && id !in LinkSpecs) {
+                                        viewModel.containerViewModel.editModeViewModel.removeTile(
+                                            tile.spec
+                                        )
+                                    }
+                                },
+                                name = { id ->
+                                    tiles
+                                        .firstOrNull { it.spec.spec == id }
+                                        ?.currentState
+                                        ?.label
+                                        ?.toString()
+                                        .orEmpty()
+                                },
+                            ) { module, place ->
+                                Piece(module, viewModel, tiles, links, gap, place) {
+                                    expanded = true
+                                }
                             }
                         GridPage.PLAYER -> BigPlayer(Modifier.fillMaxWidth().aspectRatio(0.86f))
                         GridPage.LINKS -> LargeLinks(links, gap)
@@ -258,7 +286,6 @@ internal fun AngelGridCenter(
         }
         if (arranging) {
             AddControl(Modifier.align(Alignment.BottomCenter)) {
-                arranging = false
                 viewModel.containerViewModel.editModeViewModel.startEditing()
             }
         }
@@ -299,7 +326,7 @@ private fun Operator(modifier: Modifier) {
     }
 }
 
-/** Ends the arranging with the full list of tiles, the one of the platform. */
+/** Opens the gallery, [AngelControlGallery]. */
 @Composable
 private fun AddControl(modifier: Modifier, onClick: () -> Unit) {
     Row(
@@ -323,197 +350,44 @@ private fun AddControl(modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Everything on the first page. The connections decide what fits next to them. */
+/** What [module] shows, in the form that its size asks for. */
 @Composable
-private fun Favorites(
+private fun Piece(
+    module: Module,
     viewModel: QSFragmentComposeViewModel,
+    tiles: List<TileViewModel>,
     links: List<TileViewModel>,
-    focus: TileViewModel?,
-    loose: List<TileViewModel>,
-    arranging: Boolean,
     gap: Arrangement.HorizontalOrVertical,
+    modifier: Modifier,
     onExpand: () -> Unit,
 ) {
-    val style = AngelTheme.style
-    val resolver = LocalContext.current.contentResolver
-    val edit = viewModel.containerViewModel.editModeViewModel
-    val onRemove: ((TileViewModel) -> Unit)? =
-        if (arranging) { tile -> edit.removeTile(tile.spec) } else null
-    // Sizes melt into each other: one blurs away while the other comes into focus.
-    AnimatedContent(
-        style[AngelOptions.Links],
-        transitionSpec = {
-            fadeIn(spring(1f, 300f)) togetherWith
-                fadeOut(spring(1f, 500f)) using
-                SizeTransform(clip = false) { _, _ -> spring(0.86f, 300f) }
-        },
-        label = "links",
-    ) { size ->
-        val haze by
-            transition.animateFloat({ spring(1f, 300f) }, label = "haze") {
-                if (it == EnterExitState.Visible) 0f else 1f
+    when (module.id) {
+        AngelControls.LINKS ->
+            when (module.h) {
+                2 -> LinkCard(links, modifier, onExpand)
+                3 -> Column(modifier, gap) { LinkPills(links, gap) }
+                else -> Column(modifier, gap) { LargeLinks(links, gap) }
             }
-        Resizable(
-            size,
-            arranging,
-            Modifier.graphicsLayer {
-                val blur = haze * 18.dp.toPx()
-                renderEffect = if (blur > 0.5f) BlurEffect(blur, blur, TileMode.Decal) else null
-            },
-            onResize = { AngelSettings.write(resolver, style.with(AngelOptions.Links, it)) },
-        ) {
-            when (size) {
-                LinkSize.SMALL ->
-                    Row(Modifier.fillMaxWidth(), gap) {
-                        val slot = Modifier.weight(1f).aspectRatio(1f)
-                        LinkCard(links, slot, onExpand)
-                        PlayerCard(slot)
-                    }
-                LinkSize.PILLS -> Column(verticalArrangement = gap) { LinkPills(links, gap) }
-                LinkSize.LARGE -> Column(verticalArrangement = gap) { LargeLinks(links, gap) }
+        AngelControls.PLAYER ->
+            when {
+                module.h > 2 -> BigPlayer(modifier)
+                else -> PlayerCard(modifier)
+            }
+        AngelControls.BRIGHTNESS ->
+            AngelBrightness(
+                viewModel.containerViewModel.brightnessSliderViewModel,
+                vertical = true,
+                modifier,
+            )
+        AngelControls.VOLUME -> AngelVolume(vertical = true, modifier)
+        else -> {
+            val tile = tiles.firstOrNull { it.spec.spec == module.id } ?: return
+            when {
+                module.h > 1 -> CardTile(tile, modifier)
+                module.w > 1 -> WideTile(tile, modifier)
+                else -> GridTile(tile, modifier)
             }
         }
-    }
-    Row(Modifier.fillMaxWidth(), gap) {
-        Beside(focus, loose.take(2), onRemove, Modifier.weight(1f).aspectRatio(1f), gap)
-        Row(Modifier.weight(1f).aspectRatio(1f), gap) {
-            val slot = Modifier.weight(1f).fillMaxHeight()
-            if (viewModel.isBrightnessSliderVisible) {
-                AngelBrightness(
-                    viewModel.containerViewModel.brightnessSliderViewModel,
-                    vertical = true,
-                    slot,
-                )
-            }
-            if (style[AngelOptions.ControlVolume]) AngelVolume(vertical = true, slot)
-        }
-    }
-    for (row in loose.drop(2).chunked(COLUMNS)) {
-        Row(Modifier.fillMaxWidth(), gap) {
-            for (tile in row) {
-                key(tile.spec) { GridTile(tile, Modifier.weight(1f).aspectRatio(1f), onRemove) }
-            }
-            repeat(COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-    if (style[AngelOptions.Links] != LinkSize.SMALL) {
-        Row(Modifier.fillMaxWidth(), gap) {
-            PlayerCard(Modifier.weight(1f).aspectRatio(1f))
-            Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-/**
- * While arranging, puts an arc on the lower right corner of the connections. Pulling from it stretches
- * them, and past half the way they take the next size.
- */
-@Composable
-private fun Resizable(
-    size: LinkSize,
-    arranging: Boolean,
-    modifier: Modifier,
-    onResize: (LinkSize) -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val view = LocalView.current
-    val ink = AngelTheme.colors.textPrimary
-    val scope = rememberCoroutineScope()
-    val pull = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val resize by rememberUpdatedState(onResize)
-    val name = stringResource(AngelR.string.angel_resize_links)
-    Box(modifier) {
-        Box(
-            Modifier.graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = 1f + (pull.value.x / this.size.width).coerceIn(-0.12f, 0.12f)
-                scaleY = 1f + (pull.value.y / this.size.height).coerceIn(-0.12f, 0.12f)
-            }
-        ) {
-            content()
-        }
-        if (arranging) {
-            // The small module only fills the left half.
-            val width = if (size == LinkSize.SMALL) 0.5f else 1f
-            Box(Modifier.matchParentSize()) {
-                Box(Modifier.fillMaxWidth(width).fillMaxHeight()) {
-                    Box(
-                        Modifier.align(Alignment.BottomEnd)
-                            .size(48.dp)
-                            .semantics { contentDescription = name }
-                            .pointerInput(size) {
-                                detectDragGestures(
-                                    onDragEnd = {
-                                        val moved = pull.value.x + pull.value.y
-                                        val step = 70.dp.toPx()
-                                        val next =
-                                            size.ordinal +
-                                                when {
-                                                    moved > step -> 1
-                                                    moved < -step -> -1
-                                                    else -> 0
-                                                }
-                                        val target =
-                                            LinkSize.entries[
-                                                next.coerceIn(0, LinkSize.entries.lastIndex)]
-                                        if (target != size) {
-                                            view.performHapticFeedback(
-                                                HapticFeedbackConstants.CONFIRM
-                                            )
-                                            resize(target)
-                                        }
-                                        scope.launch {
-                                            pull.animateTo(Offset.Zero, spring(0.8f, 300f))
-                                        }
-                                    },
-                                    onDragCancel = { scope.launch { pull.snapTo(Offset.Zero) } },
-                                ) { change, amount ->
-                                    change.consume()
-                                    scope.launch { pull.snapTo(pull.value + amount) }
-                                }
-                            }
-                            .drawBehind {
-                                val line = 4.dp.toPx()
-                                val r = 30.dp.toPx()
-                                drawArc(
-                                    ink.copy(alpha = 0.8f),
-                                    startAngle = 25f,
-                                    sweepAngle = 40f,
-                                    useCenter = false,
-                                    topLeft =
-                                        Offset(
-                                            this.size.width - 2 * r - line,
-                                            this.size.height - 2 * r - line,
-                                        ),
-                                    size = Size(2 * r, 2 * r),
-                                    style = Stroke(line, cap = StrokeCap.Round),
-                                )
-                            }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Two round controls over a wide one. */
-@Composable
-private fun Beside(
-    focus: TileViewModel?,
-    pair: List<TileViewModel>,
-    onRemove: ((TileViewModel) -> Unit)?,
-    modifier: Modifier,
-    gap: Arrangement.HorizontalOrVertical,
-) {
-    Column(modifier, gap) {
-        val wide = Modifier.fillMaxWidth().weight(1f)
-        Row(wide, gap) {
-            for (tile in pair) {
-                key(tile.spec) { GridTile(tile, Modifier.weight(1f).fillMaxHeight(), onRemove) }
-            }
-            repeat(2 - pair.size) { Spacer(Modifier.weight(1f)) }
-        }
-        if (focus != null) WideTile(focus, wide) else Spacer(wide)
     }
 }
 
@@ -566,7 +440,9 @@ private fun CardTile(tile: TileViewModel, modifier: Modifier) {
 @Composable
 private fun Names(state: AngelTileState, modifier: Modifier) {
     Column(modifier) {
-        AngelText(state.label, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 1)
+        // The long ones go in two lines before losing a letter.
+        val long = state.label.length > 9
+        AngelText(state.label, size = if (long) 13.sp else 14.sp, weight = FontWeight.SemiBold, maxLines = 2)
         AngelText(
             state.detail.ifEmpty { state.stateDescription },
             color = AngelTheme.colors.textPrimary.copy(alpha = 0.65f),
@@ -622,9 +498,9 @@ private fun Modifier.softEdges(pager: PagerState): Modifier =
         }
 
 /** The last stretch of the way down. Things are visible well before they stop. */
-private fun Modifier.arriving(arrival: State<Float>): Modifier = graphicsLayer {
+private fun Modifier.arriving(arrival: State<Float>, lift: State<Float>): Modifier = graphicsLayer {
     alpha = (arrival.value * 1.8f).coerceIn(0f, 1f)
-    translationY = -(1f - arrival.value) * 52.dp.toPx()
+    translationY = -(1f - arrival.value) * 52.dp.toPx() - lift.value * 46.dp.toPx()
 }
 
 @Composable
@@ -651,6 +527,7 @@ private fun TopButtons(
             BareButton(
                 AngelR.drawable.angel_glyph_power,
                 description?.load().orEmpty(),
+                held = true,
                 power.onClick,
             )
         }
@@ -658,7 +535,13 @@ private fun TopButtons(
 }
 
 @Composable
-private fun BareButton(glyph: Int, description: String, onClick: (Expandable) -> Unit) {
+private fun BareButton(
+    glyph: Int,
+    description: String,
+    /** Whether it asks for a long press, so that a touch in passing does nothing. */
+    held: Boolean = false,
+    onClick: (Expandable) -> Unit,
+) {
     val expandable = remember { Expandable() }
     val source = remember { MutableInteractionSource() }
     AngelExpandable(expandable, CircleShape, AngelTheme.colors.glass) {
@@ -666,7 +549,14 @@ private fun BareButton(glyph: Int, description: String, onClick: (Expandable) ->
             // The disc is small, but the finger gets the whole of it.
             Modifier.size(44.dp)
                 .semantics { contentDescription = description }
-                .clickable(source, null, role = Role.Button) { onClick(expandable) }
+                .combinedClickable(
+                    source,
+                    null,
+                    role = Role.Button,
+                    onLongClick = if (held) ({ onClick(expandable) }) else null,
+                ) {
+                    if (!held) onClick(expandable)
+                }
                 .angelSwell(source)
                 .padding(6.dp)
                 .angelCrystal(CircleShape),
@@ -692,35 +582,8 @@ private fun GridContent(tile: TileViewModel, content: @Composable (AngelTileStat
 }
 
 @Composable
-private fun GridTile(
-    tile: TileViewModel,
-    modifier: Modifier,
-    onRemove: ((TileViewModel) -> Unit)? = null,
-) {
-    GridContent(tile) { state, icon ->
-        Box(modifier) {
-            AngelGridButton(state, Modifier.fillMaxSize(), icon = icon)
-            if (onRemove != null) {
-                val name = stringResource(AngelR.string.angel_remove) + " " + state.label
-                // The whole button is covered, so that nothing is switched while arranging.
-                Box(
-                    Modifier.matchParentSize()
-                        .semantics { contentDescription = name }
-                        .clickable(null, null, role = Role.Button) { onRemove(tile) }
-                ) {
-                    Box(
-                        Modifier.size(22.dp).angelCrystal(CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier.size(10.dp, 2.dp)
-                                .background(AngelTheme.colors.textPrimary, CircleShape)
-                        )
-                    }
-                }
-            }
-        }
-    }
+private fun GridTile(tile: TileViewModel, modifier: Modifier) {
+    GridContent(tile) { state, icon -> AngelGridButton(state, modifier, icon = icon) }
 }
 
 /** Two cells wide, with its name. */

@@ -8,6 +8,7 @@ package com.android.systemui.angel
 import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
@@ -51,6 +52,8 @@ import com.android.systemui.res.R
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.shade.NotificationShadeWindowView
 import com.android.systemui.shade.data.repository.ShadeRepository
+import com.android.systemui.statusbar.NotificationShadeWindowController
+import com.android.systemui.statusbar.CommandQueue
 import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.statusbar.notification.NotificationActivityStarter
 import com.android.systemui.statusbar.notification.collection.GroupEntry
@@ -60,6 +63,7 @@ import com.android.systemui.statusbar.notification.collection.NotificationEntry
 import com.android.systemui.statusbar.notification.collection.PipelineEntry
 import com.android.systemui.statusbar.notification.collection.notifcollection.DismissedByUserStats
 import com.android.systemui.statusbar.notification.collection.render.NotificationVisibilityProvider
+import com.android.systemui.statusbar.notification.headsup.HeadsUpManager
 import com.android.systemui.statusbar.policy.FlashlightController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import dagger.Lazy
@@ -82,6 +86,8 @@ internal class CoverNotice(
     val picture: ImageBitmap?,
     val fresh: Boolean,
     val actions: List<String>,
+    /** Whether somebody is calling right now. */
+    val isRinging: Boolean = false,
 ) {
     val key: String
         get() = entry.key
@@ -114,6 +120,9 @@ constructor(
     private val users: UserTracker,
     private val unlockAnimation: Lazy<KeyguardUnlockAnimationController>,
     private val windowManager: IWindowManager,
+    private val headsUp: HeadsUpManager,
+    private val shadeWindow: Lazy<NotificationShadeWindowController>,
+    private val commands: CommandQueue,
     @Application private val scope: CoroutineScope,
     @Background private val background: Executor,
 ) : CoreStartable {
@@ -159,6 +168,10 @@ constructor(
         private set
 
     private var enabled = false
+
+    internal val isEnabled
+        get() = enabled
+
     private var fraction = 0f
     private var controls = 0f
     private var doze = 0f
@@ -179,6 +192,7 @@ constructor(
 
     private val pane = AngelPane(context)
     private val face = FaceView(context)
+    private val banner by lazy { AngelBanner(this, headsUp, window) }
     private val root: View? by lazy { window.findViewById(R.id.keyguard_root_view) }
     private val stack: View? by lazy { window.findViewById(R.id.shared_notification_container) }
 
@@ -186,15 +200,23 @@ constructor(
     val takesShade: Boolean
         get() = enabled && !isLock && !AngelPanel.hidesNotices
 
+    /** Nothing of the shade is on the screen. */
+    val isAway: Boolean
+        get() = fraction == 0f
+
     val isUp: Boolean
         get() = enabled && isShown
 
     override fun start() {
         AngelPanel.cover = this
+        LockLooks.load(context)
+        LockFocus.start(context, background)
+        AngelBedside.start(context)
         val scrim = window.findViewById<View>(R.id.scrim_notifications)
         window.addView(pane, window.indexOfChild(scrim) + 1, fill())
         window.addView(face, window.indexOfChild(stack) + 1, fill())
         face.addView(ComposeView(context).apply { setContent { CoverFace(this@AngelCover) } }, fill())
+        window.addView(banner, window.indexOfChild(face) + 1, fill())
         isLock = state.state != StatusBarState.SHADE
         doze = state.dozeAmount
         state.addCallback(
@@ -212,6 +234,10 @@ constructor(
 
                 override fun onDozeAmountChanged(linear: Float, eased: Float) {
                     doze = eased
+                    if (linear == 1f) {
+                        AngelLockEditor.close()
+                        turnPicture(LockTurn.LOCK)
+                    }
                     arrange()
                 }
             }
@@ -273,6 +299,7 @@ constructor(
             refresh()
         }
         enabled = now
+        AngelIsland.arrange(this, context, commands)
         arrange()
     }
 
@@ -301,7 +328,9 @@ constructor(
         if (fraction == now) return
         val before = fraction
         fraction = now
+        AngelIsland.panel(now > 0f)
         if (enabled && !isLock) follow(before, now)
+        if (before > 0f && now == 0f) AngelPanel.hidesNotices = false
         arrange()
     }
 
@@ -431,9 +460,15 @@ constructor(
         // The ones of the system stay in their place, but nobody sees them.
         root?.transitionAlpha = if (enabled && isLock && doze < 1f) 0f else 1f
         val replaced = open || enabled && isLock && doze < 1f
-        stack?.transitionAlpha = if (replaced) 0f else 1f
+        stack?.transitionAlpha = if (replaced || enabled && banner.isUp) 0f else 1f
         stack?.visibility = if (replaced) View.INVISIBLE else View.VISIBLE
     }
+
+    /** The window of the shade only takes the keyboard while somebody writes in it. */
+    internal fun type(writing: Boolean) = shadeWindow.get().onRemoteInputActive(writing)
+
+    /** The banner has come or gone, and the one of the system has to go or come. */
+    internal fun arrangeBanner() = arrange()
 
     /** While the pane carries the home bar, the one of the system is not there. */
     private fun moveHomeBar(open: Boolean) {
@@ -489,7 +524,8 @@ constructor(
 
     private fun refresh() {
         if (!enabled) return
-        notices = latest.flatMap(::unfold).map(::describe)
+        // The newest goes first, whatever the system thinks of it.
+        notices = latest.flatMap(::unfold).map(::describe).sortedByDescending { it.time }
     }
 
     private fun unfold(entry: PipelineEntry): List<NotificationEntry> =
@@ -499,7 +535,7 @@ constructor(
             else -> emptyList()
         }
 
-    private fun describe(entry: NotificationEntry): CoverNotice {
+    internal fun describe(entry: NotificationEntry): CoverNotice {
         val notification = entry.sbn.notification
         val extras = notification.extras
         val app = appName(entry)
@@ -515,11 +551,15 @@ constructor(
                     ?: ""
             text =
                 lastMessage(notification)
+                    // Some apps put the whole conversation in the long one.
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT).takeIf { isMessage(notification) }
                     ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                     ?: extras.getCharSequence(Notification.EXTRA_TEXT)
                     ?: ""
             val large = notification.getLargeIcon()?.let(::draw)
-            if (entry.ranking.isConversation) person = large else picture = large
+            // Not every app says who is writing in the way the system expects.
+            val isPerson = entry.ranking.isConversation || isMessage(notification)
+            if (isPerson) person = large else picture = large
             extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)?.let {
                 picture = small(it)
             }
@@ -546,8 +586,41 @@ constructor(
             fresh = isLock && entry.sbn.postTime > lastUnlock,
             actions =
                 if (hidden) emptyList() else notification.actions.orEmpty().map { "${it.title}" },
+            isRinging =
+                !hidden &&
+                    extras.getInt(Notification.EXTRA_CALL_TYPE) ==
+                        Notification.CallStyle.CALL_TYPE_INCOMING &&
+                    extras.containsKey(Notification.EXTRA_ANSWER_INTENT),
         )
     }
+
+    /** Takes the call of [notice], or rejects it. */
+    internal fun pickUp(notice: CoverNotice, accept: Boolean) {
+        val intent =
+            notice.entry.sbn.notification.extras.getParcelable(
+                if (accept) Notification.EXTRA_ANSWER_INTENT
+                else Notification.EXTRA_DECLINE_INTENT,
+                PendingIntent::class.java,
+            )
+        when {
+            intent == null -> open(notice)
+            intent.isActivity -> activityStarter.postStartActivityDismissingKeyguard(intent)
+            else -> send(intent)
+        }
+    }
+
+    /** Ends the call that [notice] tells of. */
+    internal fun hangUp(notice: CoverNotice) {
+        notice.entry.sbn.notification.extras
+            .getParcelable(Notification.EXTRA_HANG_UP_INTENT, PendingIntent::class.java)
+            ?.let(::send) ?: open(notice)
+    }
+
+    private fun isMessage(notification: Notification) =
+        notification.category == Notification.CATEGORY_MESSAGE ||
+            notification.category == Notification.CATEGORY_CALL ||
+            notification.category == Notification.CATEGORY_MISSED_CALL ||
+            notification.isStyle(Notification.MessagingStyle::class.java)
 
     private fun lastMessage(notification: Notification): CharSequence? {
         val style =
@@ -640,6 +713,29 @@ constructor(
         }
     }
 
+    private fun lineOf(notice: CoverNotice, index: Int) =
+        notice.entry.sbn.notification.actions?.getOrNull(index)?.remoteInputs?.firstOrNull {
+            it.allowFreeFormInput
+        }
+
+    /** Whether it can be written right here. Never with the phone locked. */
+    internal fun canAnswer(notice: CoverNotice, index: Int) =
+        lineOf(notice, index) != null && (!isLock || isUnlocked)
+
+    internal fun answer(notice: CoverNotice, index: Int, words: String) {
+        val action = notice.entry.sbn.notification.actions?.getOrNull(index) ?: return
+        val line = lineOf(notice, index) ?: return
+        val filled = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        val results = android.os.Bundle().apply { putCharSequence(line.resultKey, words) }
+        RemoteInput.addResultsToIntent(action.remoteInputs, filled, results)
+        RemoteInput.setResultsSource(filled, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        try {
+            action.actionIntent?.send(context, 0, filled)
+        } catch (e: PendingIntent.CanceledException) {
+            Log.w("AngelCover", "The app has withdrawn the action", e)
+        }
+    }
+
     private fun send(intent: PendingIntent) {
         try {
             intent.send()
@@ -659,6 +755,36 @@ constructor(
 
     internal fun canClear(notice: CoverNotice) =
         notice.entry.isDismissableForState(isLock && !isUnlocked)
+
+    /** Leaves the cover for an app, unlocking first if it has to. */
+    internal fun openApp(intent: Intent) =
+        activityStarter.postStartActivityDismissingKeyguard(
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            0,
+        )
+
+    /** Another picture, if the lock screen has several and this is when they change. */
+    internal fun turnPicture(why: LockTurn) {
+        if (!enabled || !isLock || !LockLooks.turn(context, why)) return
+        val look = LockLooks.current
+        background.execute { LockPapers.hang(context, look) }
+    }
+
+    /** Only the owner of the phone changes how it looks, so it has to be open. */
+    internal fun editLock() {
+        if (!isLock || isUnlocked) {
+            AngelLockEditor.open(context, background)
+            return
+        }
+        activityStarter.dismissKeyguardThenExecute(
+            {
+                AngelLockEditor.open(context, background)
+                false
+            },
+            null,
+            false,
+        )
+    }
 
     internal fun toggleTorch() = flashlight.setFlashlight(!flashlight.isEnabled)
 

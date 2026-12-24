@@ -74,6 +74,10 @@ fun AngelEditMode(
     tiles: List<EditTileViewModel>,
     modifier: Modifier = Modifier,
 ) {
+    if (isAngelGrid()) {
+        AngelTheme { AngelControlGallery(viewModel, tiles, modifier) }
+        return
+    }
     val grid = rememberLazyGridState()
     val hanging = remember(grid) { Hanging(grid) }
     // Moves show at once; the system confirms them later with new tiles.

@@ -87,8 +87,8 @@ fun AngelGlyph(@DrawableRes glyph: Int, tint: Color, modifier: Modifier = Modifi
 }
 
 /**
- * A lens of glass over the blurred screen: a neutral tint, an edge that darkens as thick glass does
- * and two bright glints on it, facing each other. [lit] turns it into a white disc and is read while
+ * A lens of glass over the blurred screen: a neutral tint, a breath of shade inside the edge and two
+ * bright glints on it, facing each other. [lit] turns it into a white disc and is read while
  * drawing.
  */
 @Composable
@@ -102,15 +102,15 @@ fun Modifier.angelCrystal(shape: Shape, lit: () -> Float = { 0f }): Modifier {
             Brush.verticalGradient(
                 listOf(Color.White.copy(alpha = if (dark) 0.10f else 0.30f), Color.Transparent)
             )
-        val shadow = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f)
+        val shadow = Color.Black.copy(alpha = if (dark) 0.07f else 0.05f)
         fun glint(alpha: Float) = Color.White.copy(alpha = (alpha * shine).coerceIn(0f, 1f))
         // Always across the short side, or the glints of a tall piece would slide along its edge.
         val reach = size.minDimension
         val specular =
             Brush.linearGradient(
                 0f to glint(0.85f),
-                0.30f to glint(0.12f),
-                0.70f to glint(0.06f),
+                0.30f to glint(0.26f),
+                0.70f to glint(0.20f),
                 1f to glint(0.55f),
                 start = Offset(size.width / 2 - reach / 2, size.height / 2 - reach / 2),
                 end = Offset(size.width / 2 + reach / 2, size.height / 2 + reach / 2),

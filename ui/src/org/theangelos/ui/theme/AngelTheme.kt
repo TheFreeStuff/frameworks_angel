@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.DeviceFontFamilyName
@@ -151,6 +152,12 @@ fun AngelTheme(
     )
 }
 
+/** What a glass of this [tint] turns into as the user asks for less transparency. */
+fun milk(tint: Color, style: AngelStyle): Color {
+    val amount = style[AngelOptions.GlassTint] / 100f
+    return if (amount == 0f) tint else lerp(tint, Color(0xD13A3F49), amount)
+}
+
 private fun angelColors(dark: Boolean, accent: Color, style: AngelStyle): AngelColors {
     val ground = style[AngelOptions.GroundTone]
     val opacity = style[AngelOptions.Opacity] / 100f
@@ -171,7 +178,7 @@ private fun angelColors(dark: Boolean, accent: Color, style: AngelStyle): AngelC
             onAccent = contentColorOn(accent, crystal),
             // Crystal lightens what is behind it instead of covering it.
             glass =
-                if (crystal) Color.White.copy(alpha = opacity * 0.3f)
+                if (crystal) milk(Color.White.copy(alpha = opacity * 0.3f), style)
                 else tone(0.20f).copy(alpha = opacity),
             glassTint = tone(0.12f).copy(alpha = 0.40f),
             glassTintLite = tone(0.12f).copy(alpha = 0.85f),
@@ -189,7 +196,7 @@ private fun angelColors(dark: Boolean, accent: Color, style: AngelStyle): AngelC
             textSecondary = if (crystal) Color(0xFF636369) else Color(0xFF5B5643),
             accent = accent,
             onAccent = contentColorOn(accent, crystal),
-            glass = tone(0.96f).copy(alpha = opacity),
+            glass = tone(0.96f).copy(alpha = opacity).let { if (crystal) milk(it, style) else it },
             glassTint = tone(0.96f).copy(alpha = 0.45f),
             glassTintLite = tone(0.96f).copy(alpha = 0.90f),
             rimBright = rimColor(0.90f),

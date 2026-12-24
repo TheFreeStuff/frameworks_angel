@@ -5,10 +5,6 @@
 
 package com.android.systemui.angel
 
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Typeface
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.animateContentSize
@@ -34,11 +30,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,8 +47,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -68,11 +70,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -80,6 +85,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -98,6 +104,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -111,18 +118,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.theangelos.ui.R
 import org.theangelos.ui.settings.AngelOptions
-import org.theangelos.ui.settings.AngelTypeface
-import org.theangelos.ui.settings.LockInk
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.fontFamily
+import org.theangelos.ui.theme.milk
 
 // Measured on the real one, in points of a screen of 393 by 852.
-private val ClockTop = 108.dp
 private val ClockCompact = 127.dp
 private val ListTop = 242.dp
+private val MiniListTop = 122.dp
+private val WidgetRoom = 84.dp
 private val CardMargin = 11.dp
 private val CardGap = 8.dp
-private val PenWidth = 14.dp
 private val ButtonSize = 50.dp
 private val ButtonSide = 71.dp
 private val ButtonBottom = 83.dp
@@ -134,6 +140,10 @@ private val HandleZone = 56.dp
 private val Soft = Color.White.copy(alpha = 0.62f)
 
 private val LocalCover = compositionLocalOf<AngelCover> { error("No cover") }
+/** The notification that has been held, lifted over all the others, and where it was. */
+private class Lifted(val notice: CoverNotice, val from: Float)
+
+private val LocalLift = compositionLocalOf { mutableStateOf<Lifted?>(null) }
 private val LocalScreen = compositionLocalOf { ScreenSize(1, 1) }
 
 @Composable
@@ -141,7 +151,11 @@ internal fun CoverFace(cover: AngelCover) {
     AngelTheme {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val screen = ScreenSize(constraints.maxWidth, constraints.maxHeight)
-            CompositionLocalProvider(LocalCover provides cover, LocalScreen provides screen) {
+            CompositionLocalProvider(
+                LocalCover provides cover,
+                LocalScreen provides screen,
+                LocalLift provides remember { mutableStateOf(null) },
+            ) {
                 Face(cover, screen)
             }
         }
@@ -151,6 +165,7 @@ internal fun CoverFace(cover: AngelCover) {
 @Composable
 private fun Face(cover: AngelCover, screen: ScreenSize) {
     val density = LocalDensity.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val list = rememberLazyListState()
     val open = remember { mutableStateMapOf<String, Boolean>() }
     val notices = cover.notices
@@ -165,8 +180,18 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         list.scrollToItem(0)
     }
 
-    val tall = AngelTheme.style[AngelOptions.LockHeight].dp
+    val style = AngelTheme.style
+    val look =
+        LockLooks.current.copy(
+            font = style[AngelOptions.LockFont],
+            height = style[AngelOptions.LockHeight],
+        )
+    val tall = if (look.mini) 0.dp else look.height.dp
     val compact = minOf(tall, ClockCompact)
+    // With cards on the screen the widgets go up with the clock, and otherwise they stay low.
+    val hasCards = cover.notices.isNotEmpty() || hasPlayer
+    val shelf = if (look.widgets.isNotEmpty() && hasCards) WidgetRoom else 0.dp
+    val listTop = (if (look.mini) MiniListTop else ListTop) + shelf
     // They wait at the bottom, as far down as they fit: on the lock the new ones, and otherwise the
     // first ones there are.
     var restHeight by remember { mutableStateOf(0) }
@@ -174,7 +199,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         run {
             with(density) {
                 val free = screen.height.toDp() - BottomRoom - restHeight.toDp()
-                maxOf(free, ClockTop + tall + 14.dp).coerceAtLeast(ListTop)
+                maxOf(free, ClockTop + tall + 14.dp + shelf).coerceAtLeast(listTop)
             }
         }
     val topPx = with(density) { top.toPx() }
@@ -185,7 +210,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
     }
 
     // It rests either all the way down or all the way up, never in between.
-    val travel = topPx - with(density) { ListTop.toPx() }
+    val travel = topPx - with(density) { listTop.toPx() }
     LaunchedEffect(list.isScrollInProgress) {
         if (list.isScrollInProgress || list.firstVisibleItemIndex > 0) {
             return@LaunchedEffect
@@ -211,7 +236,16 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            // Only where there is nothing else, as the cards take their own.
+            detectTapGestures(
+                onLongPress = {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    cover.editLock()
+                },
+                onTap = { cover.turnPicture(LockTurn.TAP) },
+            )
+        },
         state = list,
         contentPadding = PaddingValues(start = CardMargin, end = CardMargin, bottom = BottomRoom),
         verticalArrangement = Arrangement.spacedBy(CardGap),
@@ -257,9 +291,109 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         item("room") { Spacer(Modifier.height(screenRest(screen))) }
     }
 
-    Clock(tall, compact, listY = { listY })
-    Buttons(cover)
+    Clock(look, tall, compact, listTop, listY = { listY })
+    if (look.widgets.isNotEmpty()) {
+        Box(Modifier.fillMaxSize()) {
+            LockWidgetRow(
+                look.widgets,
+                if (hasCards) {
+                    Modifier.align(Alignment.TopCenter).offset {
+                        // Right under the figures, however tall they are now.
+                        val low = ClockTop.toPx() + 10.dp.toPx()
+                        val under = low + compact.toPx() + (listY - listTop.toPx())
+                        val most = low + tall.toPx()
+                        IntOffset(0, minOf(under, most).toInt())
+                    }
+                } else {
+                    if (look.widgetsUp) Modifier.align(Alignment.TopCenter).padding(top = look.widgetTop)
+                    else Modifier.align(Alignment.BottomCenter).padding(bottom = 152.dp)
+                },
+            )
+        }
+    }
+    Buttons(cover, look)
     Sensor(cover)
+
+    val lift = LocalLift.current
+    val gone = lift.value?.let { up -> notices.none { it.key == up.notice.key } } ?: false
+    LaunchedEffect(cover.visit, cover.isShown, gone) { lift.value = null }
+    lift.value?.let { up -> key(up.notice.key) { LiftedCard(up) { lift.value = null } } }
+}
+
+/** The held card alone over the wallpaper out of focus, with what can be done with it below. */
+@Composable
+private fun LiftedCard(up: Lifted, gone: () -> Unit) {
+    val cover = LocalCover.current
+    val screen = LocalScreen.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val rise = remember { Animatable(0f) }
+    var height by remember { mutableStateOf(0) }
+    val keyboard = WindowInsets.ime.getBottom(density)
+    val close: () -> Unit = {
+        scope.launch {
+            rise.animateTo(0f, spring(1f, 520f))
+            gone()
+        }
+    }
+    LaunchedEffect(Unit) { rise.animateTo(1f, spring(0.78f, 340f)) }
+    DisposableEffect(Unit) {
+        val back = Runnable { close() }
+        val before = AngelPanel.onBack
+        AngelPanel.onBack = back
+        onDispose { if (AngelPanel.onBack === back) AngelPanel.onBack = before }
+    }
+    val low = screen.height - maxOf(keyboard.toFloat(), with(density) { 40.dp.toPx() })
+    val room = low - with(density) { 12.dp.toPx() } - height
+    val top by
+        animateFloatAsState(
+            minOf(up.from, room).coerceAtLeast(with(density) { 60.dp.toPx() }),
+            spring(0.86f, 380f),
+        )
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = rise.value.coerceIn(0f, 1f) }
+            .frosted(0.dp, Color.Black.copy(alpha = 0.28f))
+            .pointerInput(Unit) { detectTapGestures { close() } }
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = CardMargin)
+            .graphicsLayer {
+                val t = rise.value
+                translationY = up.from + (top - up.from) * t
+                scaleX = 1f + 0.02f * t
+                scaleY = scaleX
+            }
+            .onSizeChanged { height = it.height },
+        verticalArrangement = Arrangement.spacedBy(CardGap),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().frosted(24.dp).pointerInput(up.notice) {
+                detectTapGestures {
+                    cover.open(up.notice)
+                    gone()
+                }
+            }
+        ) {
+            CardContent(up.notice, 0, true)
+        }
+        if (up.notice.actions.isNotEmpty()) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        val t = rise.value
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        alpha = t.coerceIn(0f, 1f)
+                        scaleX = 0.6f + 0.4f * t
+                        scaleY = scaleX
+                    }
+                    .frosted(24.dp)
+            ) {
+                Actions(up.notice, line = false, done = close)
+            }
+        }
+    }
 }
 
 @Composable
@@ -282,54 +416,22 @@ private fun rememberMinute(): Long {
 // The date and the clock
 
 @Composable
-private fun Clock(tall: Dp, compact: Dp, listY: () -> Float) {
+private fun Clock(look: LockLook, tall: Dp, compact: Dp, listTop: Dp, listY: () -> Float) {
     val context = LocalContext.current
     val cover = LocalCover.current
     val screen = LocalScreen.current
-    val style = AngelTheme.style
     val now = rememberMinute()
-    val locale = context.resources.configuration.locales[0]
-    val date =
-        remember(now / DateUtils.HOUR_IN_MILLIS, locale) {
-            DateFormat.format(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), now)
-                .toString()
-                .replaceFirstChar { it.titlecase(locale) }
-        }
-    val full = DateFormat.is24HourFormat(context)
-    val time = remember(now, full) { DateFormat.format(if (full) "H:mm" else "h:mm", now).toString() }
-    val ink = style[AngelOptions.LockColor]
-    val tint = if (ink == LockInk.ACCENT) AngelTheme.colors.accent else null
-    val face = style[AngelOptions.LockFont]
-    val figures = remember(face) { Figures(if (face == AngelTypeface.INTER) null else face.family) }
-    val glass = with(LocalDensity.current) { remember { CoverGlass(density) } }
+    val words = remember(now, context.resources.configuration) { lockWords(context, now) }
+    val clock = with(LocalDensity.current) { remember { LockClock(density) } }
 
-    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$time, $date" }) {
-        val start = ClockTop.toPx()
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "${words.time}, ${words.date}" }) {
         val list = listY()
-        val room = list - ListTop.toPx() + ClockTop.toPx() + ClockCompact.toPx() - start
-        val height = room.coerceIn(compact.toPx(), tall.toPx())
+        val room = list - listTop.toPx() + compact.toPx()
+        val height = room.coerceIn(compact.toPx(), tall.toPx().coerceAtLeast(compact.toPx()))
         // Once it is as small as it gets, it leaves with the list.
-        val pushed = (list - ListTop.toPx()).coerceAtMost(0f)
-        if (pushed < -start - height) return@Canvas
-        drawIntoCanvas { canvas ->
-            val native = canvas.nativeCanvas
-            native.save()
-            native.translate(0f, pushed)
-            figures.drawDate(native, date, size.width / 2, 100.dp.toPx(), 21.dp.toPx())
-            val path = figures.time(time, height, density)
-            val left = (size.width - figures.width) / 2
-            native.translate(left, start)
-            val pen = if (figures.isTraced) PenWidth.toPx() else 0f
-            val y = start + pushed + cover.slide
-            val scene = cover.scene(screen)
-            glass.drawFigures(native, scene, left, y, path, height, pen, tint)
-            if (figures.isTraced) {
-                val dots = figures.dots
-                val thick = pen * DOT
-                glass.drawFigures(native, scene, left, y, dots, height, thick, tint, true)
-            }
-            native.restore()
-        }
+        val pushed = (list - listTop.toPx()).coerceAtMost(0f)
+        if (pushed < -ClockTop.toPx() - height) return@Canvas
+        clock.draw(this, look, words, height, pushed, cover.slide, cover.scene(screen))
         if (cover.isLock) padlock(cover.isUnlocked, 58.dp.toPx() + pushed)
     }
 }
@@ -360,82 +462,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.padlock(open: Boole
     }
 }
 
-/** Builds the outline of the time once for each height, and keeps the last one. */
-private class Figures(private val family: String?) {
-    val isTraced = family == null
-    private val outline = Path()
-    /** Those of the colon, each to be marked with a round and somewhat thicker pen. */
-    val dots = Path()
-    private var last = ""
-    private var lastHeight = 0f
-    var width = 0f
-        private set
-
-    private val letters =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface =
-                Typeface.create(Typeface.create(family ?: "angel-inter", Typeface.NORMAL), 600, false)
-            textAlign = Paint.Align.CENTER
-            color = android.graphics.Color.WHITE
-        }
-
-    fun drawDate(canvas: android.graphics.Canvas, date: String, x: Float, base: Float, size: Float) {
-        letters.textSize = size
-        canvas.drawText(date, x, base, letters)
-    }
-
-    fun time(time: String, height: Float, density: Float): Path {
-        if (time == last && height == lastHeight) return outline
-        last = time
-        lastHeight = height
-        outline.rewind()
-        dots.rewind()
-        if (family != null) write(time, height, density) else trace(time, height, density)
-        return outline
-    }
-
-    /** With the letters of a font, which stretch as a picture does. */
-    private fun write(time: String, height: Float, density: Float) {
-        letters.textSize = 200f
-        letters.textAlign = Paint.Align.LEFT
-        letters.getTextPath(time, 0, time.length, 0f, 0f, outline)
-        letters.textAlign = Paint.Align.CENTER
-        val box = RectF()
-        outline.computeBounds(box, true)
-        width = (300 * density).coerceAtMost(box.width() * height / box.height())
-        val fit = android.graphics.Matrix()
-        fit.setRectToRect(box, RectF(0f, 0f, width, height), android.graphics.Matrix.ScaleToFit.FILL)
-        outline.transform(fit)
-    }
-
-    private fun trace(time: String, height: Float, density: Float) {
-        val stroke = PenWidth.value * density
-        val digit = 66 * density
-        val gap = 8 * density
-        var x = 0f
-        for (letter in time) {
-            if (letter == ':') {
-                val r = stroke * DOT / 2
-                val apart = 14 * density + height * 0.05f
-                for (y in floatArrayOf(-apart, apart)) {
-                    dots.moveTo(x + r, height * 0.5f + y)
-                    dots.rLineTo(0.01f, 0f)
-                }
-                x += r * 2 + gap
-                continue
-            }
-            val value = Character.digit(letter, 10)
-            if (value < 0) continue
-            // A one is narrower than the rest.
-            val wide = if (value == 1) digit * 0.62f else digit
-            val line = AngelNumerals.path('0' + value, digit - stroke, height - stroke)
-            outline.addPath(line, x + stroke / 2 - (digit - wide) * 0.45f, stroke / 2)
-            x += wide + gap
-        }
-        width = x - gap
-    }
-}
-
 // The cards
 
 /** Glass that knows where it is on the screen, so the wallpaper goes on through it. */
@@ -445,8 +471,7 @@ private fun Modifier.frosted(radius: Dp, tint: Color = Color.White.copy(alpha = 
     val screen = LocalScreen.current
     val glass = with(LocalDensity.current) { remember { CoverGlass(density) } }
     var place by remember { mutableStateOf(Offset.Zero) }
-    val argb =
-        android.graphics.Color.argb(tint.alpha, tint.red, tint.green, tint.blue)
+    val argb = milk(tint, AngelTheme.style).toArgb()
     return onGloballyPositioned { place = it.positionInRoot() }
         .drawBehind {
             drawIntoCanvas {
@@ -552,7 +577,9 @@ private fun Card(notice: CoverNotice, rest: List<CoverNotice>, onTap: () -> Unit
         settling = scope.launch { glide(0f) }
     }
     var width by remember { mutableStateOf(1) }
-    var held by remember(notice.key) { mutableStateOf(false) }
+    val lift = LocalLift.current
+    val isLifted = lift.value?.notice?.key == notice.key
+    var at by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
     val press by animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.7f, 600f))
     val choices = with(density) { 164.dp.toPx() }
@@ -607,7 +634,10 @@ private fun Card(notice: CoverNotice, rest: List<CoverNotice>, onTap: () -> Unit
         }
         Column(
             Modifier.fillMaxWidth()
+                .onGloballyPositioned { at = it.positionInRoot().y }
                 .graphicsLayer {
+                    // What is seen meanwhile is the one that has been lifted.
+                    alpha = if (isLifted) 0f else 1f
                     translationX = shift
                     scaleX = press
                     scaleY = press
@@ -621,7 +651,7 @@ private fun Card(notice: CoverNotice, rest: List<CoverNotice>, onTap: () -> Unit
                         },
                         onLongPress = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            held = !held
+                            lift.value = Lifted(notice, at)
                         },
                     ) {
                         when {
@@ -640,26 +670,147 @@ private fun Card(notice: CoverNotice, rest: List<CoverNotice>, onTap: () -> Unit
                 .frosted(24.dp)
                 .animateContentSize(spring(0.86f, 380f))
         ) {
-            CardContent(notice, rest.size, held)
-            if (held) {
-                for ((n, action) in notice.actions.withIndex()) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .drawBehind {
-                                drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width, 1f))
-                            }
-                            .pointerInput(action) {
-                                detectTapGestures {
-                                    held = false
-                                    cover.act(notice, n)
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 13.dp)
-                    ) {
-                        Label(action, 16.sp, FontWeight.Medium)
-                    }
+            CardContent(notice, rest.size, false)
+        }
+    }
+}
+
+/** What is inside of a banner, whose glass is not of the cover. */
+@Composable
+internal fun CoverBanner(cover: AngelCover, notice: CoverNotice, whole: Boolean, done: () -> Unit) {
+    AngelTheme {
+        CompositionLocalProvider(LocalCover provides cover) {
+            Column(Modifier.fillMaxWidth().animateContentSize(spring(0.86f, 380f))) {
+                if (notice.isRinging) {
+                    Ringing(notice, done)
+                } else {
+                    CardContent(notice, 0, whole)
+                    if (whole) Actions(notice, done = done)
                 }
             }
+        }
+    }
+}
+
+/** Somebody is calling: who, and the red and green buttons. */
+@Composable
+private fun Ringing(notice: CoverNotice, done: () -> Unit) {
+    val cover = LocalCover.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        (notice.person ?: notice.icon)?.let {
+            Picture(it, Modifier.size(46.dp).clip(CircleShape))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
+            Label(notice.text.toString(), 14.sp, color = Soft)
+            Label(notice.title.toString(), 18.sp, FontWeight.SemiBold)
+        }
+        for (accept in listOf(false, true)) {
+            Box(
+                Modifier.padding(start = if (accept) 14.dp else 0.dp)
+                    .size(46.dp)
+                    .background(Color(if (accept) 0xFF34C759 else 0xFFFF3B30), CircleShape)
+                    .tap(
+                        stringResource(
+                            if (accept) R.string.angel_call_accept else R.string.angel_call_decline
+                        )
+                    ) {
+                        cover.pickUp(notice, accept)
+                        done()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(
+                    if (accept) R.drawable.angel_glyph_call else R.drawable.angel_glyph_hang_up,
+                    27.dp,
+                )
+            }
+        }
+    }
+}
+
+/** The buttons of a notification. The ones that need an answer turn into a line to write it. */
+@Composable
+private fun Actions(notice: CoverNotice, line: Boolean = true, done: () -> Unit) {
+    val cover = LocalCover.current
+    var answering by remember(notice.entry.key) { mutableStateOf<Int?>(null) }
+    answering?.let { index ->
+        Answer {
+            cover.answer(notice, index, it)
+            answering = null
+            done()
+        }
+        return
+    }
+    for ((n, action) in notice.actions.withIndex()) {
+        Box(
+            Modifier.fillMaxWidth()
+                .drawBehind {
+                    if (line || n > 0) {
+                        drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width, 1f))
+                    }
+                }
+                .pointerInput(action) {
+                    detectTapGestures {
+                        if (cover.canAnswer(notice, n)) {
+                            answering = n
+                        } else {
+                            cover.act(notice, n)
+                            done()
+                        }
+                    }
+                }
+                .padding(horizontal = 16.dp, vertical = 13.dp)
+        ) {
+            Label(action, 16.sp, FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun Answer(send: (String) -> Unit) {
+    val cover = LocalCover.current
+    var words by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val sendLabel = stringResource(R.string.angel_cover_send)
+    // The window only takes the keyboard while this is here.
+    DisposableEffect(Unit) {
+        cover.type(true)
+        onDispose { cover.type(false) }
+    }
+    LaunchedEffect(Unit) {
+        delay(120)
+        focus.requestFocus()
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(10.dp)
+            .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(19.dp))
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            words,
+            { words = it },
+            Modifier.weight(1f).focusRequester(focus),
+            textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+            cursorBrush = SolidColor(Color(0xFF0A84FF)),
+            maxLines = 4,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (words.isNotBlank()) send(words) }),
+        )
+        Box(
+            Modifier.size(30.dp)
+                .background(
+                    Color(0xFF0A84FF).copy(alpha = if (words.isBlank()) 0.35f else 1f),
+                    CircleShape,
+                )
+                .tap(sendLabel) { if (words.isNotBlank()) send(words) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(R.drawable.angel_glyph_send, 17.dp)
         }
     }
 }
@@ -868,24 +1019,26 @@ private fun Player(player: AngelNowPlaying) {
 // The buttons
 
 @Composable
-private fun Buttons(cover: AngelCover) {
+private fun Buttons(cover: AngelCover, look: LockLook) {
+    val context = LocalContext.current
+    /** Not all of them tell when they change, but it is after they are pressed. */
+    var pressed by remember { mutableStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         val side = ButtonSide - ButtonSize / 2
         val low = ButtonBottom - ButtonSize / 2
-        HoldButton(
-            R.drawable.angel_glyph_torch,
-            stringResource(R.string.angel_cover_torch),
-            cover.torch,
-            Modifier.align(Alignment.BottomStart).padding(start = side, bottom = low),
-            cover::toggleTorch,
-        )
-        HoldButton(
-            R.drawable.angel_glyph_camera,
-            stringResource(R.string.angel_cover_camera),
-            false,
-            Modifier.align(Alignment.BottomEnd).padding(end = side, bottom = low),
-            cover::openCamera,
-        )
+        for ((place, id) in listOf(Alignment.BottomStart to look.left, Alignment.BottomEnd to look.right)) {
+            val action = LockActions.of(id) ?: continue
+            val on = remember(id, pressed, cover.visit, cover.torch) { LockActions.isOn(context, cover, id) }
+            HoldButton(
+                action.glyph,
+                stringResource(action.title),
+                on,
+                Modifier.align(place).padding(horizontal = side).padding(bottom = low),
+            ) {
+                LockActions.run(context, cover, id)
+                pressed++
+            }
+        }
     }
 }
 
@@ -939,7 +1092,6 @@ private fun HoldButton(icon: Int, label: String, on: Boolean, modifier: Modifier
 }
 
 private const val HOLD = 260L
-private const val DOT = 1.16f
 
 /** iPhones have no reader under the glass; here a thin ring says where to put the finger. */
 @Composable

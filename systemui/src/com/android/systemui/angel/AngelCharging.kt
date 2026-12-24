@@ -58,6 +58,7 @@ object AngelCharging {
         windowManager: WindowManager,
         params: WindowManager.LayoutParams,
     ): Boolean {
+        if (AngelIsland.charge(context)) return true
         val style = AngelStyles.current(context)
         if (!style[AngelOptions.ChargeScene]) return false
         if (scene != null) return true

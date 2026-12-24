@@ -210,6 +210,8 @@ internal class CoverGlass(private val density: Float) {
                     Shader.TileMode.CLAMP,
                 )
         }
+        // What fills the screen has no edge to light.
+        if (radius == 0f) return
         val half = density / 2
         box.inset(half, half)
         canvas.drawRoundRect(box, radius - half, radius - half, rim)
@@ -229,6 +231,7 @@ internal class CoverGlass(private val density: Float) {
         pen: Float,
         tint: androidx.compose.ui.graphics.Color?,
         round: Boolean = false,
+        stained: ColorMatrixColorFilter? = null,
     ) {
         val cap = if (round) Paint.Cap.ROUND else Paint.Cap.BUTT
         for (paint in arrayOf(fill, veil, edge)) paint.strokeCap = cap
@@ -250,7 +253,7 @@ internal class CoverGlass(private val density: Float) {
                     Shader.TileMode.CLAMP,
                 )
         }
-        fill.colorFilter = MILK
+        fill.colorFilter = stained ?: MILK
         val drawn =
             through(scene, left, top) {
                 write(canvas, figures, fill, pen)

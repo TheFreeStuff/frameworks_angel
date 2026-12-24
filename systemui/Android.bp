@@ -8,6 +8,9 @@ package {
 // Compiled inside SystemUI-core, whose internal classes these sources use.
 filegroup {
     name: "AngelSystemUI-srcs",
-    srcs: ["src/**/*.kt"],
+    srcs: [
+        "src/**/*.java",
+        "src/**/*.kt",
+    ],
     visibility: ["//frameworks/base/packages/SystemUI:__subpackages__"],
 }

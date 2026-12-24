@@ -25,8 +25,14 @@ object AngelPanel {
     /** While the grid opens or is open by itself, when the notifications have no place. */
     @JvmField var hidesNotices = false
 
+    /** How dark it is behind the grid, against what it is when nobody has chosen. */
+    @JvmStatic var veil = 1f
+
     @JvmStatic
     fun hideNotices(context: Context, alone: Boolean) {
+        // The shade forgets how it was opened as soon as it arrives, but it is still the grid
+        // until it has gone.
+        if (!alone && hidesNotices && cover?.isAway == false) return
         hidesNotices = alone && isGrid(AngelStyles.current(context))
     }
 
@@ -59,6 +65,10 @@ object AngelPanel {
             expanded.setVisibility(id, View.INVISIBLE)
         }
     }
+
+    /** The player of Android has no place where the ones of iOS are. */
+    @JvmStatic
+    fun hidesPlayer(context: Context) = isGrid(AngelStyles.current(context))
 
     internal fun isGrid(style: AngelStyle) =
         style[AngelOptions.ControlEnabled] && style[AngelOptions.Layout] == ControlLayout.GRID

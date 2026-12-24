@@ -73,6 +73,8 @@ fun Modifier.angelGlass(
     backdrop: AngelBackdrop?,
     radius: Dp = AngelTheme.shapes.largeRadius,
     blurRadius: Dp = 22.dp,
+    /** What the glass adds to what is seen through it. That of the theme when not given. */
+    tint: Color = Color.Unspecified,
 ): Modifier {
     val colors = AngelTheme.colors
     val tier = if (backdrop == null) GlassTier.LITE else AngelTheme.style[AngelOptions.Tier]
@@ -87,7 +89,9 @@ fun Modifier.angelGlass(
                 .sampledBackdrop(backdrop, tier, radius, blurRadius)
                 .background(
                     // Clear glass: refraction carries the shape, so it needs less tint.
-                    if (tier == GlassTier.LIQUID) {
+                    if (tint != Color.Unspecified) {
+                        tint
+                    } else if (tier == GlassTier.LIQUID) {
                         colors.glassTint.copy(alpha = colors.glassTint.alpha * 0.5f)
                     } else {
                         colors.glassTint

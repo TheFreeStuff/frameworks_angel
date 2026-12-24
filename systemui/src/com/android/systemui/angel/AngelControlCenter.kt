@@ -306,7 +306,7 @@ fun AngelFooter(viewModel: QSFragmentComposeViewModel, modifier: Modifier = Modi
                             managed.model.text,
                             managed.onClick?.let { open -> { from -> open(context, from) } },
                         )
-                    running != null ->
+                    !grid && running != null ->
                         Notice(running.model.text) { running.onClick(context, it) }
                     !grid &&
                         AngelTheme.style[AngelOptions.ControlMascot] &&

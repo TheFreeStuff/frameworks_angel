@@ -67,7 +67,9 @@ internal fun TileContent(
     }
     content(
         AngelTileState(
-            label = ui.label,
+            label =
+                if (tile.spec.spec == "dnd" && AngelPanel.isGrid(style)) resources.getString(org.theangelos.ui.R.string.angel_focus_control)
+                else ui.label,
             detail = ui.secondaryLabel,
             description = ui.accessibilityUiState.contentDescription,
             stateDescription = ui.accessibilityUiState.stateDescription,

@@ -43,6 +43,13 @@ internal class AngelNowPlaying(context: Context) {
     var playing by mutableStateOf(false)
         private set
 
+    /** The app that plays, and how long the song is. */
+    var owner by mutableStateOf<String?>(null)
+        private set
+
+    var length by androidx.compose.runtime.mutableLongStateOf(0L)
+        private set
+
     private val listener =
         MediaSessionManager.OnActiveSessionsChangedListener { follow(it.orEmpty()) }
 
@@ -69,6 +76,42 @@ internal class AngelNowPlaying(context: Context) {
         controller = null
     }
 
+    /** Where it goes now, as players only say it when it changes. */
+    fun position(): Long {
+        val state = controller?.playbackState ?: return 0
+        val since =
+            if (state.isActive && state.lastPositionUpdateTime > 0) {
+                android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+            } else {
+                0
+            }
+        val now = state.position + (since * state.playbackSpeed).toLong()
+        return if (length > 0) now.coerceIn(0, length) else now.coerceAtLeast(0)
+    }
+
+    /** Opens the app at whatever is playing. */
+    fun launch(context: Context) {
+        val its = controller ?: return
+        val options =
+            android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle()
+        try {
+            val session = its.sessionActivity
+            if (session != null) {
+                session.send(options)
+                return
+            }
+        } catch (e: android.app.PendingIntent.CanceledException) {
+            // It is opened as from the home screen.
+        }
+        context.packageManager.getLaunchIntentForPackage(its.packageName)?.let {
+            context.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     fun previous() = controller?.transportControls?.skipToPrevious()
 
     fun next() = controller?.transportControls?.skipToNext()
@@ -84,11 +127,13 @@ internal class AngelNowPlaying(context: Context) {
         controller = active.firstOrNull { it.playbackState?.isActive == true } ?: active.firstOrNull()
         controller?.registerCallback(callback, handler)
         playing = controller?.playbackState?.isActive == true
+        owner = controller?.packageName
         read(controller?.metadata)
     }
 
     private fun read(metadata: MediaMetadata?) {
         title = metadata?.getText(MediaMetadata.METADATA_KEY_TITLE)?.toString()
+        length = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         artist = metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString()
         cover =
             (metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
