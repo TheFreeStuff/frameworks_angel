@@ -73,6 +73,11 @@
     <string name="angel_page_favorites">Favorites</string>
     <string name="angel_page_player">Music</string>
     <string name="angel_page_links">Connections</string>
+    <string name="angel_dark_mode">Dark Mode</string>
+    <string name="angel_night_shift">Night Shift</string>
+    <string name="angel_auto_brightness">Auto-Brightness</string>
+    <string name="angel_state_on">On</string>
+    <string name="angel_state_off">Off</string>
 
     <!-- The cover: lock screen and notifications of the iOS theme -->
     <string name="angel_cover_hidden">Notification</string>

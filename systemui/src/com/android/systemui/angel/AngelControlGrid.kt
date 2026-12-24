@@ -60,6 +60,8 @@ internal fun ControlGrid(
     shown: List<Module>,
     arranging: Boolean,
     gap: Dp,
+    /** What each row goes down more than the one above, in dp. */
+    stretch: () -> Float,
     onLeave: () -> Unit,
     onRemove: (String) -> Unit,
     name: (String) -> String,
@@ -71,12 +73,12 @@ internal fun ControlGrid(
     var trial by remember { mutableStateOf<List<Module>?>(null) }
     var held by remember { mutableStateOf<String?>(null) }
     var pull by remember { mutableStateOf(Offset.Zero) }
-    var stretch by remember { mutableStateOf<String?>(null) }
+    var stretched by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(arranging) {
         if (!arranging) {
             trial = null
             held = null
-            stretch = null
+            stretched = null
         }
     }
     val current by rememberUpdatedState(shown)
@@ -114,11 +116,12 @@ internal fun ControlGrid(
                                     androidx.compose.ui.unit.IntOffset(x.roundToPx(), y.roundToPx())
                                 }
                             }
-                            .zIndex(if (isHeld || stretch == module.id) 1f else 0f)
+                            .zIndex(if (isHeld || stretched == module.id) 1f else 0f)
                             .graphicsLayer {
                                 val size = birth.value * if (isHeld) 1.06f else 1f
                                 scaleX = size
                                 scaleY = size
+                                translationY = at.y * stretch().dp.toPx()
                                 alpha = ((birth.value - 0.4f) * 3f).coerceIn(0f, 1f)
                                     .let { if (birth.value >= 1f) 1f else it }
                             }
@@ -175,16 +178,16 @@ internal fun ControlGrid(
                                         detectDragGestures(
                                             onDragStart = {
                                                 reach = Offset.Zero
-                                                stretch = module.id
+                                                stretched = module.id
                                                 trial = current
                                             },
                                             onDragEnd = {
                                                 trial?.let { AngelControls.keep(context, it) }
-                                                stretch = null
+                                                stretched = null
                                                 trial = null
                                             },
                                             onDragCancel = {
-                                                stretch = null
+                                                stretched = null
                                                 trial = null
                                             },
                                         ) { change, amount ->

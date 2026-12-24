@@ -70,6 +70,9 @@ internal fun AngelBrightness(
     viewModel: BrightnessSliderViewModel,
     vertical: Boolean,
     modifier: Modifier = Modifier,
+    /** Without its glyph, which is somewhere else. */
+    bare: Boolean = false,
+    onHold: (() -> Unit)? = null,
 ) {
     val gamma = viewModel.currentBrightness.value
     val min = viewModel.minBrightness.value
@@ -124,12 +127,19 @@ internal fun AngelBrightness(
             }
         },
         modifier = modifier,
+        bare = bare,
+        onHold = onHold,
     )
 }
 
 /** Media volume. A tap mutes and restores it. */
 @Composable
-internal fun AngelVolume(vertical: Boolean, modifier: Modifier = Modifier) {
+internal fun AngelVolume(
+    vertical: Boolean,
+    modifier: Modifier = Modifier,
+    bare: Boolean = false,
+    onHold: (() -> Unit)? = null,
+) {
     val volume = rememberMediaVolume()
     AngelSlider(
         vertical = vertical,
@@ -153,6 +163,8 @@ internal fun AngelVolume(vertical: Boolean, modifier: Modifier = Modifier) {
         onValueChangeFinished = volume::settle,
         onTap = volume::toggleMute,
         modifier = modifier,
+        bare = bare,
+        onHold = onHold,
     )
 }
 
@@ -169,6 +181,8 @@ private fun AngelSlider(
     onValueChangeFinished: () -> Unit,
     onTap: () -> Unit,
     modifier: Modifier,
+    bare: Boolean,
+    onHold: (() -> Unit)?,
 ) {
     val colors = AngelTheme.colors
     val style = AngelTheme.style
@@ -233,9 +247,10 @@ private fun AngelSlider(
             pillarShape(),
             modifier,
             fill,
+            onHold,
         ) {
             percent(Alignment.TopCenter, PaddingValues(top = 20.dp))
-            glyph(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp))
+            if (!bare) glyph(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
         }
     } else {
         AngelBarSlider(

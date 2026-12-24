@@ -9,8 +9,11 @@ import android.content.Context
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.constraintlayout.widget.ConstraintSet
 import com.android.systemui.res.R
+import java.util.function.Consumer
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.settings.AngelStyle
 import org.theangelos.ui.settings.AngelStyles
@@ -34,6 +37,102 @@ object AngelPanel {
         // until it has gone.
         if (!alone && hidesNotices && cover?.isAway == false) return
         hidesNotices = alone && isGrid(AngelStyles.current(context))
+    }
+
+    /** How much of the grid is there, as the finger brings it or takes it away. */
+    internal var presence by mutableFloatStateOf(0f)
+        private set
+
+    /** How far the finger went down after the grid came, in parts of the screen. */
+    internal var pull by mutableFloatStateOf(0f)
+        private set
+
+    /** How dark and how blurred it is behind. It is all there almost from the start. */
+    @JvmStatic
+    var reach = 1f
+        private set
+
+    private var opening = true
+    private var leaving = 0f
+    private var before = 0f
+
+    /**
+     * Follows the panel, which is open at 1. The grid does not come down with the finger: it
+     * appears as soon as it is called, and from there the finger only stretches it.
+     */
+    @JvmStatic
+    fun follow(at: Float, tracking: Boolean, closing: Boolean): Float {
+        if (closing && !tracking) {
+            if (leaving == 0f) {
+                leaving = at.coerceAtLeast(0.01f)
+                before = reach
+            }
+            presence = 0f
+            reach = (before * at / leaving).coerceIn(0f, 1f)
+        } else {
+            leaving = 0f
+            if (at <= 0f) opening = true
+            if (opening) {
+                presence = if (at > CALL / 3) 1f else 0f
+                pull = if (tracking) (at - CALL).coerceAtLeast(0f) else 0f
+                reach = (at / CALL).coerceIn(0f, 1f)
+            } else {
+                presence = ((at - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                reach = (at / 0.7f).coerceIn(0f, 1f)
+            }
+        }
+        if (at <= 0f) {
+            opening = true
+            presence = 0f
+            pull = 0f
+        } else if (at >= 1f && !tracking) {
+            opening = false
+        }
+        return reach
+    }
+
+    /** It was open, so the finger is taking it away. */
+    @JvmStatic fun isLeaving(): Boolean = !opening
+
+    /**
+     * The finger has gone, and what it stretched goes back. It only counts as open once it arrives:
+     * until then the panel is still far, and the grid would go away to come again.
+     */
+    @JvmStatic
+    fun letGo() {
+        pull = 0f
+    }
+
+    /** The grid has gone, and the next time it comes from the edge. */
+    internal fun reset() {
+        opening = true
+        leaving = 0f
+        presence = 0f
+        pull = 0f
+    }
+
+    /** This much of the screen brings the grid. */
+    private const val CALL = 0.07f
+
+    /** Told whether the grid covers the screen, as there is no home bar on it. */
+    private val bars = mutableListOf<Consumer<Boolean>>()
+    private var barless = false
+
+    @JvmStatic
+    fun addBar(bar: Consumer<Boolean>) {
+        bars.add(bar)
+        bar.accept(barless)
+    }
+
+    @JvmStatic
+    fun removeBar(bar: Consumer<Boolean>) {
+        bars.remove(bar)
+    }
+
+    internal fun hideBar(hidden: Boolean) {
+        if (barless == hidden) return
+        barless = hidden
+        bars.forEach { it.accept(hidden) }
     }
 
     internal var cover: AngelCover? = null
@@ -61,7 +160,8 @@ object AngelPanel {
         for (id in intArrayOf(R.id.clock, R.id.date)) {
             collapsed.setVisibility(id, View.INVISIBLE)
         }
-        for (id in intArrayOf(R.id.clock, R.id.date, R.id.carrier_group)) {
+        // Neither of them is written by Android when it is the grid: see AngelStatusLine.
+        for (id in intArrayOf(R.id.clock, R.id.date, R.id.carrier_group, R.id.shade_header_system_icons)) {
             expanded.setVisibility(id, View.INVISIBLE)
         }
     }

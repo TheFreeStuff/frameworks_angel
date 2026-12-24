@@ -7,11 +7,14 @@ package com.android.systemui.angel
 
 import android.app.StatusBarManager
 import android.content.Context
-import android.telephony.TelephonyManager
-import android.view.View
+import android.content.Intent
 import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -53,21 +56,23 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -86,6 +91,9 @@ import com.android.systemui.qs.panels.ui.compose.TileListener
 import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.StatusBarState
+import kotlin.math.abs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.theangelos.ui.R as AngelR
 import org.theangelos.ui.components.AngelGlyph
@@ -95,17 +103,31 @@ import org.theangelos.ui.components.AngelGridCard
 import org.theangelos.ui.components.AngelIcon
 import org.theangelos.ui.components.AngelText
 import org.theangelos.ui.components.AngelTileState
-import org.theangelos.ui.components.angelCrystal
 import org.theangelos.ui.components.angelSwell
+import org.theangelos.ui.glass.AngelHoles
+import org.theangelos.ui.glass.LocalAngelHoleAlpha
+import org.theangelos.ui.glass.LocalAngelHoles
+import org.theangelos.ui.glass.punchHoles
 import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.AngelStyle
 import org.theangelos.ui.theme.AngelTheme
 
 private val LinkSpecs = listOf("airplane", "wifi", "internet", "cell", "bt", "hotspot")
 private val CardShape = RoundedCornerShape(38.dp)
 private val PillShape = RoundedCornerShape(50)
+private val Sliders = listOf(AngelControls.BRIGHTNESS, AngelControls.VOLUME)
 
 /** Air at the sides, on top of the margin of the panel. The page glyphs live in it. */
-private val GRID_INSET = 13.dp
+private val GRID_INSET = 23.dp
+
+/** From the first line of the panel to the grid: the two buttons and the line of the network. */
+private val HEAD = 97.dp
+
+/** How much of the shade the glass takes away. */
+private const val CLEAR = 0.45f
+
+/** What a page moves when it changes, against what the finger does. */
+private const val PAGE_DRIFT = 0.07f
 
 /** The pages of the control centre, whose glyphs are on the right edge. */
 private enum class GridPage(val glyph: Int, val title: Int) {
@@ -128,39 +150,69 @@ internal fun AngelGridCenter(
             LinkSpecs.mapNotNull { spec -> tiles.firstOrNull { it.spec.spec == spec } }
         }
     val gap = Arrangement.spacedBy(style[AngelOptions.ControlGap].dp)
-    // Everything arrives at once: it slides down the last stretch and stops without bouncing.
-    val arrival =
-        animateFloatAsState(viewModel.expansionState.progress, spring(1f, 220f), label = "arrival")
+    val visible = viewModel.isQsVisibleAndAnyShadeExpanded
+    // It is there at once, wherever the finger is, and falls into place a bit later.
+    val shown = remember { Animatable(0f) }
+    val rise = remember { Animatable(0f) }
+    // Past that point it gives way, less and less.
+    val pull = remember { Animatable(0f) }
+    LaunchedEffect(viewModel) {
+        snapshotFlow {
+                val own = AngelPanel.presence
+                val progress = viewModel.expansionState.progress
+                if (AngelPanel.hidesNotices && viewModel.statusBarState == StatusBarState.SHADE) own
+                else progress
+            }
+            .collectLatest { target ->
+                coroutineScope {
+                    launch {
+                        val comes = target > shown.value
+                        shown.animateTo(target, tween(if (comes) 120 else 170, 0, LinearEasing))
+                    }
+                    launch { rise.animateTo(target, spring(1f, 240f)) }
+                }
+            }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { AngelPanel.pull }
+            .collectLatest {
+                if (it > 0f) pull.snapTo(it) else pull.animateTo(0f, spring(1f, 190f))
+            }
+    }
+    val screen = LocalConfiguration.current.screenHeightDp
+    val give = { rubber(pull.value * screen) }
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var arranging by AngelControls::arranging
+    // The slider that has the screen for itself, and where it was.
+    var big by remember { mutableStateOf<String?>(null) }
+    var lastBig by remember { mutableStateOf<String?>(null) }
+    val spots = remember { mutableMapOf<String, LayoutCoordinates>() }
+    val swollen = animateFloatAsState(if (big != null) 1f else 0f, spring(0.84f, 420f), label = "swollen")
     remember { AngelControls.load(context) }
     val placed = AngelControls.modules
-    val shown =
+    val pieces =
         remember(tiles, placed) { AngelControls.shown(tiles.map { it.spec.spec }, LinkSpecs) }
             .filter { it.id != AngelControls.BRIGHTNESS || viewModel.isBrightnessSliderVisible }
     // While arranging, the line of icons leaves and the grid takes its place.
     val lift = animateFloatAsState(if (arranging) 1f else 0f, spring(0.9f, 300f), label = "lift")
-    LaunchedEffect(view) {
-        snapshotFlow { lift.value }
-            .collect {
-                view.rootView
-                    .findViewById<View>(R.id.split_shade_status_bar)
-                    ?.transitionAlpha = 1f - it.coerceIn(0f, 1f)
-            }
-    }
-    DisposableEffect(view) {
+    // The grid writes its own line.
+    DisposableEffect(view, visible) {
+        if (visible) {
+            view.rootView.findViewById<View>(R.id.split_shade_status_bar)?.transitionAlpha = 0f
+        }
         onDispose {
             view.rootView.findViewById<View>(R.id.split_shade_status_bar)?.transitionAlpha = 1f
         }
     }
     val pager = rememberPagerState { GridPage.entries.size }
-    val visible = viewModel.isQsVisibleAndAnyShadeExpanded
     LaunchedEffect(visible) {
         if (!visible) {
+            AngelPanel.reset()
             expanded = false
+            big = null
             arranging = false
             pager.scrollToPage(0)
         }
@@ -170,6 +222,7 @@ internal fun AngelGridCenter(
     DisposableEffect(free) {
         val back = Runnable {
             when {
+                big != null -> big = null
                 expanded -> expanded = false
                 arranging -> arranging = false
                 // It leaves at once, without stopping at the notifications.
@@ -188,11 +241,29 @@ internal fun AngelGridCenter(
         }
     }
     val growth = animateFloatAsState(if (expanded) 1f else 0f, spring(0.86f, 300f), label = "growth")
-    val height = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
+    val gone = { maxOf(growth.value, swollen.value).coerceIn(0f, 1f) }
+    val height = (screen * 0.8f).dp
+    DisposableEffect(free) {
+        onDispose { AngelPanel.hideBar(false) }
+    }
+    LaunchedEffect(free) {
+        if (free) snapshotFlow { shown.targetValue > 0f }.collect { AngelPanel.hideBar(it) }
+    }
+    val holes = remember { AngelHoles() }
 
+    // On the lock screen there is a picture behind, which is not for taking away.
+    CompositionLocalProvider(LocalAngelHoles provides holes.takeIf { free }) {
     Box(
         modifier
             .fillMaxWidth()
+            .punchHoles(holes, CLEAR) {
+                pull.value
+                rise.value
+                lift.value
+                pager.currentPageOffsetFraction
+                growth.value
+                swollen.value
+            }
             .padding(horizontal = GRID_INSET)
             .pointerInput(free) {
                 if (!free) return@pointerInput
@@ -217,25 +288,38 @@ internal fun AngelGridCenter(
     ) {
         Column(
             Modifier.fillMaxWidth().graphicsLayer {
-                val gone = growth.value.coerceIn(0f, 1f)
-                alpha = 1f - gone
-                scaleX = 1f - 0.06f * gone
+                val away = gone()
+                alpha = 1f - away
+                scaleX = 1f - 0.06f * growth.value.coerceIn(0f, 1f)
                 scaleY = scaleX
-            },
-            gap,
+            }
         ) {
-            Column(
-                Modifier.graphicsLayer {
-                    alpha = arrival.value.coerceIn(0f, 1f) * (1f - lift.value.coerceIn(0f, 1f))
+            Box(Modifier.fillMaxWidth().height(HEAD)) {
+                TopButtons(
+                    viewModel,
+                    Modifier.offset(y = (-18).dp).graphicsLayer {
+                        alpha = shown.value * (1f - lift.value.coerceIn(0f, 1f))
+                    },
+                    arranging,
+                ) {
+                    arranging = !arranging
                 }
-            ) {
-                TopButtons(viewModel, Modifier, arranging) { arranging = !arranging }
-                Operator(Modifier.height(22.dp).offset(y = (-6).dp).padding(start = 8.dp))
+                AngelStatusLine(
+                    Modifier.offset(y = 57.dp).height(20.dp).padding(horizontal = 6.dp).graphicsLayer {
+                        alpha = shown.value * (1f - lift.value.coerceIn(0f, 1f))
+                        translationY = (give() * 0.5f - (1f - rise.value) * 25f).dp.toPx()
+                    }
+                )
             }
             VerticalPager(
                 pager,
-                Modifier.fillMaxWidth().height(height).arriving(arrival, lift).softEdges(pager),
-                pageSpacing = 40.dp,
+                Modifier.fillMaxWidth().height(height).graphicsLayer {
+                    alpha = shown.value
+                    translationY =
+                        (give() - (1f - rise.value) * 50f - lift.value * 46f).dp.toPx()
+                    // The last row can go under the end of the page.
+                    clip = false
+                },
                 beyondViewportPageCount = 1,
                 // A short flick is enough.
                 flingBehavior =
@@ -243,20 +327,35 @@ internal fun AngelGridCenter(
                 userScrollEnabled = free && !arranging,
             ) { index ->
                 val scroll = rememberScrollState()
+                // One page melts into the other almost where it is.
+                val far = { pager.currentPage - index + pager.currentPageOffsetFraction }
+                val there = { (1f - abs(far())).coerceIn(0f, 1f) }
+                CompositionLocalProvider(
+                    LocalAngelHoleAlpha provides
+                        {
+                            shown.value * there() * (1f - gone())
+                        }
+                ) {
                 Column(
                     // When everything fits it must not scroll, or it would keep the flicks.
-                    Modifier.fillMaxSize().verticalScroll(scroll, enabled = scroll.maxValue > 0),
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val at = far()
+                        alpha = there()
+                        // Whole again when it is away, or it would take the touches of the other.
+                        translationY = if (abs(at) < 1f) at * size.height * (1f - PAGE_DRIFT) else 0f
+                    }.verticalScroll(scroll, enabled = scroll.maxValue > 0),
                     gap,
                 ) {
                     when (GridPage.entries[index]) {
                         GridPage.FAVORITES ->
                             ControlGrid(
-                                shown,
+                                pieces,
                                 arranging,
                                 style[AngelOptions.ControlGap].dp,
+                                stretch = { give() * 0.03f },
                                 onLeave = { arranging = false },
                                 onRemove = { id ->
-                                    AngelControls.remove(context, shown, id)
+                                    AngelControls.remove(context, pieces, id)
                                     val tile = tiles.firstOrNull { it.spec.spec == id }
                                     // The connections still need theirs.
                                     if (tile != null && id !in LinkSpecs) {
@@ -274,13 +373,28 @@ internal fun AngelGridCenter(
                                         .orEmpty()
                                 },
                             ) { module, place ->
-                                Piece(module, viewModel, tiles, links, gap, place) {
+                                val spot =
+                                    if (module.id !in Sliders) place
+                                    else place.onGloballyPositioned { spots[module.id] = it }
+                                Piece(
+                                    module,
+                                    viewModel,
+                                    tiles,
+                                    links,
+                                    gap,
+                                    spot,
+                                    onSwell = {
+                                        lastBig = module.id
+                                        big = module.id
+                                    },
+                                ) {
                                     expanded = true
                                 }
                             }
                         GridPage.PLAYER -> BigPlayer(Modifier.fillMaxWidth().aspectRatio(0.86f))
                         GridPage.LINKS -> LargeLinks(links, gap)
                     }
+                }
                 }
             }
         }
@@ -292,38 +406,52 @@ internal fun AngelGridCenter(
         PageGlyphs(
             GridPage.entries[pager.currentPage],
             Modifier.align(Alignment.CenterEnd)
-                .offset(x = GRID_INSET + 6.dp)
-                .width(GRID_INSET)
+                // In the middle of the screen and of what is left at the side.
+                .offset(x = sideOf(style), y = (screen / 2f - 20f).dp - (HEAD + height) / 2)
+                .width(sideOf(style))
                 .graphicsLayer {
-                    // They wait for the modules to be in place.
-                    val late = ((arrival.value - 0.7f) / 0.3f).coerceIn(0f, 1f)
-                    alpha = late * (1f - growth.value.coerceIn(0f, 1f))
+                    alpha = shown.value * (1f - gone())
                 },
         ) {
             scope.launch { pager.animateScrollToPage(it.ordinal) }
         }
-        if (expanded || growth.value > 0.01f) {
-            LinkSheet(links, growth, Modifier.matchParentSize()) { expanded = false }
+        val swelling = big ?: lastBig?.takeIf { swollen.value > 0.01f }
+        if (swelling != null) {
+            CompositionLocalProvider(LocalAngelHoleAlpha provides { shown.value }) {
+                AngelBigSlider(
+                    swelling == AngelControls.BRIGHTNESS,
+                    viewModel,
+                    swollen,
+                    { spots[swelling] },
+                    Modifier.matchParentSize(),
+                ) {
+                    big = null
+                }
+            }
         }
+        if (expanded || growth.value > 0.01f) {
+            CompositionLocalProvider(
+                LocalAngelHoleAlpha provides
+                    {
+                        shown.value * (growth.value * 1.8f).coerceIn(0f, 1f)
+                    }
+            ) {
+                LinkSheet(links, growth, Modifier.matchParentSize()) { expanded = false }
+            }
+        }
+    }
     }
     TileListener(tiles, listening)
 }
 
+/** Air between the grid and the edge of the screen. */
+private fun sideOf(style: AngelStyle) = GRID_INSET + style[AngelOptions.ControlMargin].dp
+
+/** How far something goes when it is pulled [by] this much, both in dp. */
+private fun rubber(by: Float): Float = (1f - 1f / (by * 0.55f / 95f + 1f)) * 95f
+
 private fun Context.closePanels() {
     getSystemService(StatusBarManager::class.java)?.collapsePanels()
-}
-
-/** The name of the network, on the line of the status icons. */
-@Composable
-private fun Operator(modifier: Modifier) {
-    val context = LocalContext.current
-    val name =
-        remember {
-            context.getSystemService(TelephonyManager::class.java)?.networkOperatorName.orEmpty()
-        }
-    Box(modifier, contentAlignment = Alignment.CenterStart) {
-        AngelText(name, size = 13.sp, weight = FontWeight.SemiBold)
-    }
 }
 
 /** Opens the gallery, [AngelControlGallery]. */
@@ -359,6 +487,7 @@ private fun Piece(
     links: List<TileViewModel>,
     gap: Arrangement.HorizontalOrVertical,
     modifier: Modifier,
+    onSwell: () -> Unit,
     onExpand: () -> Unit,
 ) {
     when (module.id) {
@@ -378,8 +507,9 @@ private fun Piece(
                 viewModel.containerViewModel.brightnessSliderViewModel,
                 vertical = true,
                 modifier,
+                onHold = onSwell,
             )
-        AngelControls.VOLUME -> AngelVolume(vertical = true, modifier)
+        AngelControls.VOLUME -> AngelVolume(vertical = true, modifier, onHold = onSwell)
         else -> {
             val tile = tiles.firstOrNull { it.spec.spec == module.id } ?: return
             when {
@@ -423,7 +553,7 @@ private fun LargeLinks(links: List<TileViewModel>, gap: Arrangement.HorizontalOr
 }
 
 /** Two cells over one, counting the space between them. */
-private const val PILL_RATIO = 2.18f
+private const val PILL_RATIO = 2.22f
 
 @Composable
 private fun CardTile(tile: TileViewModel, modifier: Modifier) {
@@ -454,53 +584,51 @@ private fun Names(state: AngelTileState, modifier: Modifier) {
 
 @Composable
 private fun PageGlyphs(page: GridPage, modifier: Modifier, onPick: (GridPage) -> Unit) {
-    Column(modifier) {
+    val pick by rememberUpdatedState(onPick)
+    Column(
+        modifier.pointerInput(Unit) {
+            // A finger sliding along them goes through the pages.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var last = -1
+                while (true) {
+                    val at = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!at.pressed) break
+                    if (last < 0 && abs(at.position.y - down.position.y) < viewConfiguration.touchSlop) continue
+                    at.consume()
+                    val pages = GridPage.entries
+                    val now = (at.position.y / size.height * pages.size).toInt().coerceIn(0, pages.size - 1)
+                    if (now != last) pick(pages[now])
+                    last = now
+                }
+            }
+        }
+    ) {
         for (entry in GridPage.entries) {
             val title = stringResource(entry.title)
             Box(
                 Modifier.fillMaxWidth()
-                    .height(44.dp)
+                    .height(55.dp)
                     .semantics { contentDescription = title }
                     .selectable(entry == page, null, null, role = Role.Tab) { onPick(entry) },
                 contentAlignment = Alignment.Center,
             ) {
                 AngelGlyph(
                     entry.glyph,
-                    AngelTheme.colors.textPrimary.copy(alpha = if (entry == page) 1f else 0.45f),
-                    Modifier.size(13.dp),
+                    AngelTheme.colors.textPrimary.copy(alpha = if (entry == page) 1f else 0.5f),
+                    Modifier.size(19.dp),
                 )
             }
         }
     }
 }
 
-/** Pages fade away at the top and at the bottom, but only while they move. */
-private fun Modifier.softEdges(pager: PagerState): Modifier =
-    graphicsLayer {
-            compositingStrategy =
-                if (pager.isScrollInProgress) CompositingStrategy.Offscreen
-                else CompositingStrategy.Auto
-        }
-        .drawWithContent {
-            drawContent()
-            if (pager.isScrollInProgress) {
-                val edge = (28.dp.toPx() / size.height).coerceAtMost(0.5f)
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        edge to Color.Black,
-                        1f - edge to Color.Black,
-                        1f to Color.Transparent,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-        }
-
-/** The last stretch of the way down. Things are visible well before they stop. */
-private fun Modifier.arriving(arrival: State<Float>, lift: State<Float>): Modifier = graphicsLayer {
-    alpha = (arrival.value * 1.8f).coerceIn(0f, 1f)
-    translationY = -(1f - arrival.value) * 52.dp.toPx() - lift.value * 46.dp.toPx()
+/** Wider than the grid by the air that the buttons have around. */
+private fun Modifier.requiredSide(): Modifier = layout { measurable, constraints ->
+    val air = 7.5.dp.roundToPx()
+    val wide = constraints.maxWidth + 2 * air
+    val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-air, 0) }
 }
 
 @Composable
@@ -510,7 +638,8 @@ private fun TopButtons(
     arranging: Boolean,
     onArrange: () -> Unit,
 ) {
-    Row(modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    // The discs, and not what the finger gets, are in line with the grid.
+    Row(modifier.requiredSide(), Arrangement.SpaceBetween) {
         if (viewModel.statusBarState == StatusBarState.SHADE) {
             BareButton(
                 AngelR.drawable.angel_glyph_add,
@@ -558,11 +687,11 @@ private fun BareButton(
                     if (!held) onClick(expandable)
                 }
                 .angelSwell(source)
-                .padding(6.dp)
-                .angelCrystal(CircleShape),
+                .padding(7.5.dp)
+                .background(AngelTheme.colors.textPrimary.copy(alpha = 0.14f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            AngelGlyph(glyph, AngelTheme.colors.textPrimary, Modifier.size(20.dp))
+            AngelGlyph(glyph, AngelTheme.colors.textPrimary, Modifier.size(19.dp))
         }
     }
 }
@@ -592,8 +721,8 @@ private fun WideTile(tile: TileViewModel, modifier: Modifier) {
     GridContent(tile) { state, icon ->
         AngelGridCard(PillShape, modifier) {
             Row(
-                Modifier.fillMaxSize().padding(10.dp),
-                Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxSize().padding(13.5.dp),
+                Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
                 AngelGridButton(
@@ -602,7 +731,37 @@ private fun WideTile(tile: TileViewModel, modifier: Modifier) {
                     inside = true,
                     icon = icon,
                 )
-                Names(state, Modifier.weight(1f))
+                if (tile.spec.spec in FocusSpecs) FocusName(state, Modifier.weight(1f))
+                else Names(state, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private val FocusSpecs = setOf("dnd", "modes_dnd")
+
+/** One line, and the arrows of a menu. */
+@Composable
+private fun FocusName(state: AngelTileState, modifier: Modifier) {
+    val ink = AngelTheme.colors.textPrimary
+    Row(modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        AngelText(
+            state.label,
+            Modifier.weight(1f, fill = false),
+            size = 16.sp,
+            weight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Canvas(Modifier.size(7.dp, 12.dp)) {
+            val line = 1.6.dp.toPx()
+            val edge = line / 2
+            val rise = 3.dp.toPx()
+            for (up in listOf(true, false)) {
+                val tip = if (up) edge else size.height - edge
+                val foot = if (up) tip + rise else tip - rise
+                val middle = Offset(size.width / 2, tip)
+                drawLine(ink, Offset(edge, foot), middle, line, StrokeCap.Round)
+                drawLine(ink, Offset(size.width - edge, foot), middle, line, StrokeCap.Round)
             }
         }
     }
@@ -613,10 +772,13 @@ private fun WideTile(tile: TileViewModel, modifier: Modifier) {
 private fun LinkCard(links: List<TileViewModel>, modifier: Modifier, onExpand: () -> Unit) {
     val open = stringResource(R.string.accessibility_quick_settings_expand)
     AngelGridCard(CardShape, modifier) {
-        val gap = Arrangement.spacedBy(10.dp)
-        val big = links.take(3)
-        val small = links.drop(3)
-        Column(Modifier.fillMaxSize().padding(14.dp), gap) {
+        val gap = Arrangement.spacedBy(14.dp)
+        // Flying, sharing and Wi-Fi are the big ones, and then the network of the phone.
+        val order = listOf("airplane", "hotspot", "wifi", "internet", "cell", "bt")
+        val sorted = links.sortedBy { order.indexOf(it.spec.spec) }
+        val big = sorted.take(3)
+        val small = sorted.drop(3)
+        Column(Modifier.fillMaxSize().padding(13.dp), gap) {
             for (row in 0..1) {
                 Row(Modifier.fillMaxWidth().weight(1f), gap) {
                     for (column in 0..1) {
@@ -696,7 +858,7 @@ private fun LinkSheet(
     modifier: Modifier,
     onClose: () -> Unit,
 ) {
-    Box(modifier.clickable(null, null) { onClose() }.padding(top = 58.dp)) {
+    Box(modifier.clickable(null, null) { onClose() }.padding(top = HEAD)) {
         AngelGridCard(
             CardShape,
             Modifier.fillMaxWidth()
@@ -721,14 +883,45 @@ private fun LinkSheet(
 private fun PlayerCard(modifier: Modifier) {
     val player = rememberNowPlaying()
     AngelGridCard(CardShape, modifier) {
-        Column(Modifier.fillMaxSize().padding(14.dp)) {
-            Cover(player, Modifier.size(46.dp), 11)
+        Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                Cover(player, Modifier.size(51.dp), 12)
+                Outputs()
+            }
             Spacer(Modifier.weight(1f))
-            Titles(player, 14)
+            Titles(player, 15)
+            Spacer(Modifier.height(4.dp))
             PlayerButtons(player, 1f)
         }
     }
 }
+
+/** Where it sounds. */
+@Composable
+private fun Outputs() {
+    val context = LocalContext.current
+    val source = remember { MutableInteractionSource() }
+    val name = stringResource(R.string.media_output_dialog_accessibility_title)
+    Box(
+        Modifier.size(39.dp)
+            .angelSwell(source)
+            .background(AngelTheme.colors.textPrimary.copy(alpha = 0.10f), CircleShape)
+            .semantics { contentDescription = name }
+            .clickable(source, null, role = Role.Button) {
+                context.sendBroadcast(Intent(OUTPUTS).setPackage(context.packageName))
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AngelGlyph(
+            AngelR.drawable.angel_glyph_airplay,
+            AngelTheme.colors.textPrimary,
+            Modifier.size(20.dp),
+        )
+    }
+}
+
+private const val OUTPUTS =
+    "com.android.systemui.action.LAUNCH_SYSTEM_MEDIA_OUTPUT_DIALOG"
 
 /** The same with a whole page for itself. */
 @Composable
@@ -759,11 +952,6 @@ private fun Cover(player: AngelNowPlaying, modifier: Modifier, corner: Int) {
             modifier.background(ink.copy(alpha = 0.10f), shape),
             contentAlignment = Alignment.Center,
         ) {
-            AngelGlyph(
-                AngelR.drawable.angel_glyph_note,
-                ink.copy(alpha = 0.35f),
-                Modifier.fillMaxSize(0.45f),
-            )
         }
     }
 }

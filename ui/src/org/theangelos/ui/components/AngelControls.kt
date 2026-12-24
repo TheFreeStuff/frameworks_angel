@@ -5,6 +5,8 @@
 
 package org.theangelos.ui.components
 
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -58,6 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlinx.coroutines.launch
+import org.theangelos.ui.glass.ClearGlass
+import org.theangelos.ui.glass.LocalAngelHoles
+import org.theangelos.ui.glass.angelHole
+import org.theangelos.ui.glass.glassEdge
 import org.theangelos.ui.glass.rememberRim
 import org.theangelos.ui.material.angelPainted
 import org.theangelos.ui.material.bareEdge
@@ -283,6 +289,8 @@ fun AngelPillar(
     shape: Shape,
     modifier: Modifier = Modifier,
     fill: Color = AngelTheme.colors.accent,
+    /** What to do when the finger stays, if anything. */
+    onHold: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val view = LocalView.current
@@ -290,6 +298,7 @@ fun AngelPillar(
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
     val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
     // How far the finger went past an end, as a part of the height. Glass gives way a little.
     val elastic = AngelTheme.style[AngelOptions.Layout] == ControlLayout.GRID
     val pull = remember { Animatable(0f) }
@@ -318,14 +327,27 @@ fun AngelPillar(
                     down.consume()
                     val start = current
                     var dragging = false
+                    var held = false
                     try {
                         while (true) {
+                            val waiting = hold != null && !dragging && !held
+                            val left =
+                                down.uptimeMillis + viewConfiguration.longPressTimeoutMillis -
+                                    SystemClock.uptimeMillis()
+                            val event =
+                                if (!waiting) awaitPointerEvent()
+                                else withTimeoutOrNull(left.coerceAtLeast(1)) { awaitPointerEvent() }
+                            if (event == null) {
+                                held = true
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                hold?.invoke()
+                                continue
+                            }
                             val pointer =
-                                awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                    ?: break
+                                event.changes.firstOrNull { it.id == down.id } ?: break
                             val moved = pointer.position.y - down.position.y
                             if (!pointer.pressed) {
-                                if (!dragging && !pointer.isConsumed) tap()
+                                if (!dragging && !held && !pointer.isConsumed) tap()
                                 pointer.consume()
                                 break
                             }
@@ -372,6 +394,22 @@ internal fun Modifier.angelGauge(
     val rimmed = style[AngelOptions.Rim] > 0
     val rim =
         if (rimmed) rememberRim() else remember(light) { bareEdge(light) }
+    if (vertical && LocalAngelHoles.current != null) {
+        val shine = style[AngelOptions.Rim] / 100f
+        return angelHole(shape).drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val edge = Stroke(1.dp.toPx())
+            val clear = glassEdge(size, shine)
+            onDrawBehind {
+                drawOutline(outline, ClearGlass)
+                drawOutline(outline, clear, style = edge)
+                val amount = value().coerceIn(0f, 1f)
+                if (amount > 0f) {
+                    clipRect(top = size.height * (1f - amount)) { drawOutline(outline, fill) }
+                }
+            }
+        }
+    }
     return drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         val stroke = Stroke(1.dp.toPx())

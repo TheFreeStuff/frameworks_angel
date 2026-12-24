@@ -258,7 +258,8 @@ object AngelIsland {
     /** Puts it on the screen or takes it away, as the user has chosen. */
     internal fun arrange(cover: AngelCover, context: Context, commands: CommandQueue) {
         val style = AngelStyles.current(context)
-        AngelPanel.veil = style[AngelOptions.Veil] / AngelOptions.Veil.default.toFloat()
+        // Behind the grid is left a bit more than a third of the light, as measured.
+        AngelPanel.veil = 0.92f * style[AngelOptions.Veil] / AngelOptions.Veil.default.toFloat()
         mode = if (AngelPanel.isGrid(style)) style[AngelOptions.Island] else IslandShow.OFF
         if (mode == IslandShow.OFF) {
             root?.let { it.leave() }

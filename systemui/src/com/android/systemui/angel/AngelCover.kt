@@ -178,6 +178,8 @@ constructor(
     private var leaving: ValueAnimator? = null
     private var settling: ValueAnimator? = null
     private var homeBar = true
+    private var carried = false
+    private var barless = false
     private var arrived = false
     private var closing = false
     private var flown = false
@@ -209,6 +211,10 @@ constructor(
 
     override fun start() {
         AngelPanel.cover = this
+        AngelPanel.addBar { hidden ->
+            barless = hidden
+            showHomeBar()
+        }
         LockLooks.load(context)
         LockFocus.start(context, background)
         AngelBedside.start(context)
@@ -472,7 +478,13 @@ constructor(
 
     /** While the pane carries the home bar, the one of the system is not there. */
     private fun moveHomeBar(open: Boolean) {
-        val now = !open || pane.barAlpha < 0.5f
+        carried = open && pane.barAlpha >= 0.5f
+        showHomeBar()
+    }
+
+    /** The control centre has none either. */
+    private fun showHomeBar() {
+        val now = !carried && !barless
         if (now == homeBar) return
         homeBar = now
         unlockAnimation.get().angelShowHomeBar(now)

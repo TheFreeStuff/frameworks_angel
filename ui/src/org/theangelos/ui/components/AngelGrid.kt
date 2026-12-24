@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -41,6 +43,10 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import org.theangelos.ui.R
+import org.theangelos.ui.glass.ClearGlass
+import org.theangelos.ui.glass.LocalAngelHoles
+import org.theangelos.ui.glass.angelHole
+import org.theangelos.ui.glass.glassEdge
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.theme.AngelTheme
 
@@ -96,6 +102,19 @@ fun Modifier.angelCrystal(shape: Shape, lit: () -> Float = { 0f }): Modifier {
     val glass = AngelTheme.colors.glass
     val dark = AngelTheme.colors.isDark
     val shine = AngelTheme.style[AngelOptions.Rim] / 100f
+    if (LocalAngelHoles.current != null) {
+        return angelHole(shape).drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val light = glassEdge(size, shine)
+            val edge = Stroke(1.dp.toPx())
+            onDrawBehind {
+                val on = lit().coerceIn(0f, 1f)
+                drawOutline(outline, ClearGlass)
+                if (on > 0f) drawOutline(outline, Color.White, alpha = on)
+                if (on < 1f) drawOutline(outline, light, alpha = 1f - on, style = edge)
+            }
+        }
+    }
     return drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         val depth =
@@ -134,6 +153,10 @@ fun Modifier.angelSwell(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
     val strength = AngelTheme.style[AngelOptions.MotionPress] / 100f
     val swell = animateFloatAsState(if (pressed) 1f else 0f, spring(0.45f, 520f), label = "swell")
+    val holes = LocalAngelHoles.current
+    LaunchedEffect(holes) {
+        if (holes != null) snapshotFlow { swell.value }.collect { holes.move() }
+    }
     return graphicsLayer {
         val scale = 1f + swell.value * strength
         scaleX = scale
@@ -150,7 +173,7 @@ fun AngelGridButton(
     state: AngelTileState,
     modifier: Modifier = Modifier,
     inside: Boolean = false,
-    glyphSize: Float = 0.46f,
+    glyphSize: Float = if (inside || LocalAngelHoles.current == null) 0.46f else 0.56f,
     icon: AngelIcon,
 ) {
     val source = remember { MutableInteractionSource() }
