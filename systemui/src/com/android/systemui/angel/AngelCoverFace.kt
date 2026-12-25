@@ -65,7 +65,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -460,16 +459,17 @@ private fun LiftedCard(up: Lifted, gone: () -> Unit) {
 private fun screenRest(screen: ScreenSize): Dp =
     with(LocalDensity.current) { (screen.height.toDp() - ListTop - BottomRoom - 120.dp) * 0.5f }
 
+/** The hour. Each visit already starts with the right one, not with that of the last time. */
 @Composable
 private fun rememberMinute(): Long {
     val cover = LocalCover.current
-    val now by
-        produceState(System.currentTimeMillis(), cover.isShown) {
-            while (cover.isShown) {
-                value = System.currentTimeMillis()
-                delay(DateUtils.MINUTE_IN_MILLIS - value % DateUtils.MINUTE_IN_MILLIS + 20)
-            }
+    var now by remember(cover.visit) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(cover.visit, cover.isShown) {
+        while (cover.isShown) {
+            now = System.currentTimeMillis()
+            delay(DateUtils.MINUTE_IN_MILLIS - now % DateUtils.MINUTE_IN_MILLIS + 20)
         }
+    }
     return now
 }
 

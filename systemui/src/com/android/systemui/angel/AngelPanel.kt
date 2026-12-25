@@ -98,6 +98,47 @@ object AngelPanel {
         aim = 0f
     }
 
+    /** Milliseconds since it was let go to close, or 0 while it is not leaving. */
+    internal var spent by mutableFloatStateOf(0f)
+        private set
+
+    /** Where the battery is on its way back to the status bar: 1 in the grid and 0 in its place. */
+    internal val battery: Float
+        get() = settling(16.5f * (spent - 27f).coerceAtLeast(0f) / 1000f)
+
+    /** What of the status bar is on its way back, and whether it rises to its place. */
+    private val coming = LinkedHashMap<android.view.View, Boolean>()
+
+    /** [view] comes back at the pace of the grid that goes. */
+    @JvmStatic
+    fun bring(view: android.view.View, rises: Boolean) {
+        view.animate().cancel()
+        coming[view] = rises
+        arrange()
+    }
+
+    /** [view] is no longer coming, and nothing else will be done to it. */
+    @JvmStatic
+    fun forget(view: android.view.View) {
+        if (coming.remove(view) != null) view.translationY = 0f
+    }
+
+    private fun arrange() {
+        if (coming.isEmpty()) return
+        val share = if (isGoing) ((spent - 130f) / 170f).coerceIn(0f, 1f) else 1f
+        for ((view, rises) in coming) {
+            view.alpha = share
+            view.translationY =
+                if (rises) 11f * (1f - share) * (1f - share) * view.resources.displayMetrics.density else 0f
+        }
+        if (!isGoing) coming.clear()
+    }
+
+    /** The end of the status bar as it was before the panel moved, as the system hides it at once. */
+    internal var lifted: AngelCarried? = null
+        private set
+    private var moved = false
+
     private var opening = true
     // The status bar asks from another thread.
     @Volatile private var leaving = 0f
@@ -112,21 +153,28 @@ object AngelPanel {
      */
     @JvmStatic
     fun follow(at: Float, tracking: Boolean, closing: Boolean): Float {
+        if (at > 0f && !moved) lifted = cover?.liftIcons()
+        moved = at > 0f
         if (closing && !tracking) {
             if (leaving == 0f) {
                 leaving = at.coerceAtLeast(0.01f)
                 before = reach
             }
             presence = 0f
-            // The panel only keeps the time. Behind it clears sooner than what is over it leaves.
+            // The panel only keeps the time. What is behind takes longer to clear than what is over it to leave.
             val time = (1f - at / leaving).coerceIn(0f, 1f) * LEAVE / 1000f
-            reach = if (at <= 0f) 0f else before * settling(45f * time)
+            reach = if (at <= 0f) 0f else before * settling(11f * time)
             lift = 1f - settling(25f * time)
-            // Until the end, as with nothing open the grid would vanish at once.
-            if (at > 0f) return (before * at / leaving).coerceIn(0f, 1f)
+            spent = (time * 1000f).coerceAtLeast(1f)
+            arrange()
+            // It stays open until the end. With less than that Android would fade all of it, and here
+            // each thing leaves in its own way. It still has to change, or nobody is told that it goes.
+            if (at > 0f) return 1f - 0.01f * spent / LEAVE
         } else {
             leaving = 0f
             lift = 0f
+            spent = 0f
+            arrange()
             if (at <= 0f) opening = true
             if (opening) {
                 // Once there it does not blink if the finger trembles.
@@ -147,7 +195,8 @@ object AngelPanel {
         } else if (at >= 1f && !tracking) {
             opening = false
         }
-        return reach
+        // Nor does it fade while the finger takes it away.
+        return if (!opening && at > 0f) 1f - 0.005f * (1f - at.coerceIn(0f, 1f)) else reach
     }
 
     /** It was open, so the finger is taking it away. */
@@ -158,15 +207,19 @@ object AngelPanel {
      * until then the panel is still far, and the grid would go away to come again.
      */
     @JvmStatic
-    fun letGo() {
+    fun letGo(stays: Boolean) {
         pull = 0f
+        if (!stays) cover?.letGo()
     }
 
     /** The grid has gone, and the next time it comes from the edge. */
     internal fun reset() {
         opening = true
+        moved = false
         leaving = 0f
         lift = 0f
+        spent = 0f
+        arrange()
         presence = 0f
         pull = 0f
         uncall()
@@ -176,7 +229,7 @@ object AngelPanel {
     private fun settling(t: Float) = (1f + t) * exp(-t)
 
     /** In milliseconds, what the grid takes to leave. */
-    const val LEAVE = 340
+    const val LEAVE = 480
 
     /** This much of the screen brings the grid. */
     private const val CALL = 0.11f
@@ -210,8 +263,38 @@ object AngelPanel {
         android.os.Handler(android.os.Looper.getMainLooper()).post { cover?.recents(on) }
     }
 
+    /**
+     * The app that is lifted takes the status bar with it. [place] has its width, in thousandths of
+     * the screen, and over it, from the tenth bit, where it starts. Less than 0 when it is let go.
+     */
+    @JvmStatic
+    fun carry(place: Int) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (place < 0) cover?.dropBar()
+            else cover?.carryBar((place and 1023) / 1000f, (place shr 10).toFloat())
+        }
+    }
+
+    /** For the windows that open with a status bar of their own: its picture, or that it is covered. */
+    @JvmStatic
+    fun bar(what: Int): android.graphics.Bitmap? {
+        val cover = cover ?: return null
+        if (what == 0) return if (cover.isEnabled) cover.pictureBar() else null
+        android.os.Handler(android.os.Looper.getMainLooper()).post { cover.tuckBar(what == 1) }
+        return null
+    }
+
+    /** What is open over the home puts it out of focus, and the status bar is a part of it. */
+    @JvmStatic
+    fun smear(on: Boolean) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { cover?.smearBar(on) }
+    }
+
     /** The shade that opens now is the cover, which brings its own background. */
     @JvmStatic fun coversShade(): Boolean = cover?.takesShade == true
+
+    /** How many times the cover has come. */
+    internal val visit: Int get() = cover?.visit ?: 0
 
     /** The UltraTheme of iOS is the one that is worn. */
     @JvmStatic fun isWorn(): Boolean = cover?.isEnabled == true

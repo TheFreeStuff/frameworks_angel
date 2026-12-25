@@ -73,6 +73,7 @@ import com.android.systemui.statusbar.policy.KeyguardStateController
 import dagger.Lazy
 import java.util.concurrent.Executor
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -389,11 +390,16 @@ constructor(
             followBar(true)
             return
         }
-        followBar(now * window.height < BAR_GOES * context.resources.displayMetrics.density)
+        // It goes at once, and takes a bit longer to come back.
+        val under = now * window.height < BAR_GOES * context.resources.displayMetrics.density
+        if (before == 0f) greet()
+        if (!under) greeting = false
+        if (!greeting) followBar(under, if (under) BAR_FADE else BAR_LEAVES)
         if (before == 0f) {
             arrived = false
             closing = false
             veilTo(0f)
+            aside = lineUp()
             takePicture()
         }
         when {
@@ -427,6 +433,10 @@ constructor(
             }
         }
         if (now == 0f) {
+            hello?.cancel()
+            greeting = false
+            pane.hello = 0f
+            followBar(true)
             settling?.cancel()
             arrived = false
             closing = false
@@ -436,6 +446,38 @@ constructor(
         }
     }
 
+    /**
+     * As the pane begins to come its home bar is there for a moment, and the status bar is not. Then
+     * it is the other way round, with the status bar bent by the glass.
+     */
+    private fun greet() {
+        greeting = true
+        handler.removeCallbacks(hush)
+        // It has to be in the picture of what is behind, so it waits for it.
+        handler.postDelayed(hush, 100)
+        hello?.cancel()
+        hello =
+            ValueAnimator.ofFloat(0f, HELLO).apply {
+                duration = HELLO.toLong()
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener {
+                    val time = it.animatedValue as Float
+                    pane.hello = if (fraction <= 0f) 0f else ((200f - time) / 120f).coerceIn(0f, 1f)
+                    if (time >= HELLO && greeting) {
+                        greeting = false
+                        handler.removeCallbacks(hush)
+                        val low = fraction * window.height
+                        followBar(low < BAR_GOES * context.resources.displayMetrics.density, 60)
+                    }
+                }
+                start()
+            }
+    }
+
+    private val hush = Runnable { if (greeting && fraction > 0f) followBar(false, 30) }
+    private var greeting = false
+    private var hello: ValueAnimator? = null
+
     private class PictureArgs : ScreenCaptureInternal.CaptureArgs.Builder<PictureArgs>()
 
     private fun veilTo(now: Float) {
@@ -444,22 +486,18 @@ constructor(
     }
 
     /** The status bar is seen through the glass, bent, until the glass has come down a little. */
-    private fun followBar(wanted: Boolean) {
+    private fun followBar(wanted: Boolean, time: Long = BAR_FADE, wait: Long = 0L) {
         barWanted = wanted
         val on = wanted && !inRecents
         if (on == barOn) return
         barOn = on
-        val view =
-            barView
-                ?: WindowManagerGlobal.getInstance().windowViews.firstOrNull {
-                    (it.layoutParams as? WindowManager.LayoutParams)?.title?.toString() == "StatusBar"
-                }
-        barView = view
+        val view = findBar()
         pane.barHeight = view?.height?.toFloat() ?: 0f
         barFade?.cancel()
         barFade =
             ValueAnimator.ofFloat(pane.barSeen, if (on) 1f else 0f).apply {
-                duration = BAR_FADE
+                duration = time
+                startDelay = wait
                 addUpdateListener {
                     pane.barSeen = it.animatedValue as Float
                     view?.alpha = pane.barSeen
@@ -468,13 +506,188 @@ constructor(
             }
     }
 
+    /** The battery of the pane is where the one of the status bar was. How far that is. */
+    private fun lineUp(): Float {
+        val id = com.android.systemui.res.R.id.statusIcons
+        val there = findBar()?.findViewById<View>(id) ?: return aside
+        val here = header?.findViewById<View>(id) ?: return aside
+        if (there.width == 0 || here.width == 0) return aside
+        val at = IntArray(2)
+        there.getLocationInWindow(at)
+        val right = at[0] + there.width
+        // Rounding leaves the icons a pixel off, and more than that would be another layout.
+        val one = lastSeen(there)
+        val other = lastSeen(here)
+        if (one != null && other != null) {
+            one.getLocationInWindow(at)
+            val middle = at[1] + one.height / 2f
+            other.getLocationInWindow(at)
+            val off = middle - (at[1] + other.height / 2f) + (header?.translationY ?: 0f)
+            if (abs(off) < 4f) lift = off
+        }
+        // The battery is not one of them, and it rounds its own way.
+        val full = findBar()?.findViewById<View>(com.android.systemui.res.R.id.battery_composable_view)
+        val own = header?.findViewById<View>(com.android.systemui.res.R.id.battery_meter_composable_view)
+        if (full != null && own != null && full.height > 0 && own.height > 0) {
+            full.getLocationInWindow(at)
+            val middle = at[1] + full.height / 2f
+            own.getLocationInWindow(at)
+            val off = middle - (at[1] + own.height / 2f) + (header?.translationY ?: 0f) + own.translationY
+            if (abs(off - lift) < 4f) own.translationY = off - lift
+        }
+        here.getLocationInWindow(at)
+        return right - (at[0] + here.width) + (header?.translationX ?: 0f)
+    }
+
+    private fun lastSeen(icons: View): View? {
+        val all = icons as? ViewGroup ?: return null
+        return (all.childCount - 1 downTo 0).map { all.getChildAt(it) }
+            .firstOrNull { it.visibility == View.VISIBLE && it.height > 0 && it.width > 0 }
+    }
+
+    private var aside = 0f
+    private var lift = 0f
+
+    private fun findBar(): View? {
+        val view =
+            barView
+                ?: WindowManagerGlobal.getInstance().windowViews.firstOrNull {
+                    (it.layoutParams as? WindowManager.LayoutParams)?.title?.toString() == "StatusBar"
+                }
+        barView = view
+        return view
+    }
+
     /** Among the apps that were open there is no hour, nor battery. */
     internal fun recents(on: Boolean) {
         if (inRecents == on) return
         inRecents = on && enabled
+        if (!inRecents) placeBar(1f, 0f)
         followBar(barWanted)
     }
 
+    /** The status bar goes with the app that the finger lifts, and is lost on the way. */
+    internal fun carryBar(scale: Float, top: Float) {
+        if (!enabled) return
+        if (!inRecents) {
+            inRecents = true
+            followBar(barWanted, CARRIED)
+        }
+        placeBar(scale, top)
+    }
+
+    /** The app has been let go, and the bar comes back where it always is. */
+    internal fun dropBar() {
+        if (!inRecents) return
+        inRecents = false
+        barFade?.cancel()
+        pane.barSeen = 0f
+        barView?.alpha = 0f
+        placeBar(1f, 0f)
+        followBar(barWanted, RETURNS, RETURNS_LATE)
+    }
+
+    private fun placeBar(scale: Float, top: Float) {
+        val view = barView ?: return
+        view.pivotX = view.width / 2f
+        view.pivotY = 0f
+        view.scaleX = scale
+        view.scaleY = scale
+        view.translationY = top
+    }
+
+    /** What is at the end of the status bar, to be carried by someone else. */
+    internal fun liftIcons(): AngelCarried? {
+        val icons = systemIcons() ?: return null
+        if (!icons.isShown || icons.width == 0 || icons.height == 0 || pane.barSeen < 1f) return null
+        val picture = Bitmap.createBitmap(icons.width, icons.height, Bitmap.Config.ARGB_8888)
+        icons.draw(android.graphics.Canvas(picture))
+        val at = IntArray(2)
+        icons.getLocationOnScreen(at)
+        return AngelCarried(picture, at[0].toFloat(), at[1].toFloat())
+    }
+
+    /** Whoever carries them does not want them twice. */
+    internal fun hideIcons(on: Boolean) {
+        if (iconsGone == on) return
+        iconsGone = on
+        systemIcons()?.transitionAlpha = if (on) 0f else 1f
+    }
+
+    private fun systemIcons() =
+        findBar()?.findViewById<View>(com.android.systemui.res.R.id.system_icons)
+
+    private var iconsGone = false
+
+    /** The status bar alone, with nothing behind. Not in the main thread, which draws it. */
+    internal fun pictureBar(): Bitmap? {
+        val drawing =
+            java.util.concurrent.FutureTask<Bitmap?> {
+                val view = findBar()
+                // Halfway to somewhere it is not worth a picture.
+                val still = !tucked && !iconsGone && pane.barSeen >= 1f && smeared <= 0f && fraction <= 0f
+                if (view == null || !still || view.width == 0 || view.height == 0) null
+                else
+                    Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+                        view.draw(android.graphics.Canvas(it))
+                    }
+            }
+        handler.post(drawing)
+        return try {
+            drawing.get(1, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            Log.w("AngelCover", "The status bar has no picture", e)
+            null
+        }
+    }
+
+    /** The window that opens is over the status bar, until it is the status bar of that window. */
+    internal fun tuckBar(on: Boolean) {
+        handler.removeCallbacks(untuck)
+        if (on == tucked || on && (!enabled || !barOn)) return
+        tucked = on
+        barFade?.cancel()
+        pane.barSeen = if (on || !barOn) 0f else 1f
+        findBar()?.alpha = pane.barSeen
+        // Nobody can leave the phone without it.
+        if (on) handler.postDelayed(untuck, TUCKED)
+    }
+
+    private var tucked = false
+    private val untuck = Runnable { tuckBar(false) }
+
+    /** The status bar loses its focus at the pace of the folder that opens, or gets it back. */
+    internal fun smearBar(on: Boolean) {
+        if (on && !enabled) return
+        val view = findBar() ?: return
+        val from = smeared
+        val to = if (on) 1f else 0f
+        smear?.cancel()
+        smear =
+            ValueAnimator.ofFloat(0f, SMEARS).apply {
+                duration = (SMEARS * 1000).toLong()
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener {
+                    val turn = (if (on) 20f else 23f) * (it.animatedValue as Float)
+                    val left = (1f + turn) * kotlin.math.exp(-turn)
+                    smeared = if (it.animatedFraction >= 1f) to else to + (from - to) * left
+                    val radius = SMEAR * smeared * context.resources.displayMetrics.density
+                    view.setRenderEffect(
+                        if (radius < 1f) null
+                        else
+                            android.graphics.RenderEffect.createBlurEffect(
+                                radius,
+                                radius,
+                                android.graphics.Shader.TileMode.DECAL,
+                            )
+                    )
+                }
+                start()
+            }
+    }
+
+    private var smear: ValueAnimator? = null
+    private var smeared = 0f
     private var inRecents = false
     private var barWanted = true
     private var barOn = true
@@ -486,30 +699,42 @@ constructor(
         val shade = window.viewRootImpl?.surfaceControl ?: return
         val id = ++pictures
         background.execute {
-            val taken =
-                try {
-                    val args =
-                        PictureArgs()
-                            .setExcludeLayers(arrayOf(shade))
-                            .setFrameScale(PICTURE_SCALE)
-                            .setExclusionMask(ScreenCapture.ScreenCaptureParams.FLAG_STATUS_BAR)
-                            .build()
-                    val listener = ScreenCaptureInternal.createSyncCaptureListener()
-                    windowManager.captureDisplay(context.displayId, args, listener)
-                    listener.buffer?.asBitmap()
-                } catch (e: Exception) {
-                    Log.w("AngelCover", "What is behind cannot be seen", e)
-                    null
-                } ?: return@execute
-            val soft = CoverWallpaper.soften(taken.copy(Bitmap.Config.ARGB_8888, false))
-            handler.post {
-                // It may have arrived late, when the pane is no longer there or is there again.
-                if (id != pictures || fraction == 0f || isLock) return@post
-                CoverBehind(taken, soft).let {
-                    behind = it
-                    pane.behind = it
-                }
+            val sharp = capture(shade, PICTURE_SCALE) ?: return@execute
+            // At once, as the lip has nothing to bend without it. What is out of focus is needed later.
+            showBehind(id, CoverBehind(sharp, sharp))
+            // Bringing the big one back from the graphics stops what they are drawing for the finger.
+            val small = capture(shade, SMALL_SCALE) ?: return@execute
+            val soft = CoverWallpaper.soften(small.copy(Bitmap.Config.ARGB_8888, false))
+            showBehind(id, CoverBehind(sharp, soft))
+        }
+    }
+
+    private fun capture(shade: android.view.SurfaceControl, scale: Float): Bitmap? =
+        try {
+            val args =
+                PictureArgs()
+                    .setExcludeLayers(arrayOf(shade))
+                    .setFrameScale(scale)
+                    .setExclusionMask(ScreenCapture.ScreenCaptureParams.FLAG_STATUS_BAR)
+                    .build()
+            val listener = ScreenCaptureInternal.createSyncCaptureListener()
+            windowManager.captureDisplay(context.displayId, args, listener)
+            listener.buffer?.asBitmap()
+        } catch (e: Exception) {
+            Log.w("AngelCover", "What is behind cannot be seen", e)
+            null
+        }
+
+    private fun showBehind(id: Int, it: CoverBehind) {
+        handler.post {
+            // It may have arrived late, when the pane is no longer there or is there again.
+            if (id != pictures || fraction == 0f || isLock) return@post
+            if (behind == null) {
+                handler.removeCallbacks(hush)
+                hush.run()
             }
+            behind = it
+            pane.behind = it
         }
     }
 
@@ -547,7 +772,11 @@ constructor(
                 isLock -> doze < 1f && fraction > 0f
                 else -> fraction > 0f && !AngelPanel.hidesNotices
             }
-        if (open && !isShown) visit++
+        if (open && !isShown) {
+            visit++
+            // The bar where a banner went to stay has them all under it now.
+            AngelIsland.perch(null)
+        }
         isShown = open
         face.visibility = if (open) View.VISIBLE else View.INVISIBLE
         pane.visibility = if (open) View.VISIBLE else View.INVISIBLE
@@ -567,6 +796,10 @@ constructor(
         stack?.visibility = if (replaced) View.INVISIBLE else View.VISIBLE
         // With only a banner, the icons on top are the ones of the status bar.
         header?.transitionAlpha = if (enabled && !open) 0f else 1f
+        if (!open) {
+            header?.translationY = 0f
+            header?.translationX = 0f
+        }
     }
 
     /** The window of the shade only takes the keyboard while somebody writes in it. */
@@ -593,13 +826,17 @@ constructor(
         face.translationY = y
         pane.edge = window.height + y
         slide = y
+        // The status bar of the pane comes from above with the rest of it.
+        val own = !isLock && leaving == null
+        header?.translationY = if (own) y + lift else 0f
+        header?.translationX = if (own) aside else 0f
     }
 
     /**
-     * The lock is open: the cover goes on up, slower and slower, until the home screen can be seen,
-     * and then it goes away while the icons arrive.
+     * The lock is open: the cover goes on up and out, whether the home screen is there or not yet,
+     * and the icons arrive while it goes away.
      */
-    private fun leave() {
+    private fun leave(asked: Boolean = true) {
         if (!enabled || !isLock || leaving != null || !isShown) return
         if (!waiting) {
             waiting = true
@@ -616,15 +853,23 @@ constructor(
                 interpolator = LinearInterpolator()
                 addUpdateListener {
                     val time = it.animatedValue as Float
+                    if (!asked && time >= PATIENCE && isLock && !keyguard.isKeyguardGoingAway) {
+                        // The gesture did not open anything in the end.
+                        it.cancel()
+                        return@addUpdateListener
+                    }
                     if (gone < 0f && (homeSeen || time >= PATIENCE)) {
                         gone = time
                         start = face.translationY
                     }
+                    val risen = from - rest * risen(time)
                     if (gone < 0f) {
-                        place(from - rest * 0.45f * (1f - exp(-time / 0.11f)))
+                        place(risen)
                     } else {
                         val done = ((time - gone) / LAST_STRETCH).coerceIn(0f, 1f)
-                        place(start - (start + window.height) * done * (0.4f + 0.6f * done))
+                        val last = start - (start + window.height) * done * (0.4f + 0.6f * done)
+                        // It never goes slower because the home screen has come.
+                        place(minOf(risen, last))
                         if (done == 1f) {
                             it.cancel()
                             return@addUpdateListener
@@ -642,6 +887,23 @@ constructor(
                 )
                 start()
             }
+    }
+
+    /** What the cover has gone up of what was left, this long after it was let go. */
+    private fun risen(time: Float): Float {
+        val at = time * 30f
+        val i = at.toInt().coerceAtMost(RISE.size - 2)
+        val slow = RISE[i] + (RISE[i + 1] - RISE[i]) * (at - i).coerceIn(0f, 1f)
+        // With a quick finger it already comes at that speed.
+        return maxOf(slow, 0.45f * (1f - exp(-time / 0.11f)))
+    }
+
+    /**
+     * The finger has gone, on its way out. The system takes a moment to say that the lock is open, and
+     * the cover does not stop to wait for it.
+     */
+    internal fun letGo() {
+        if (isUnlocked && doze == 0f && fraction < 1f) leave(asked = false)
     }
 
     /** The passcode goes straight on the wallpaper, without anything that hides it. */
@@ -978,18 +1240,37 @@ constructor(
         const val PATIENCE = 0.6f
         const val LAST_STRETCH = 0.13f
         const val LONGEST_LEAVE = 1f
+        /** Measured, thirty times a second. */
+        val RISE = floatArrayOf(0f, 0.09f, 0.23f, 0.41f, 0.62f, 0.75f, 0.86f, 0.94f, 1f)
 
         const val ICON = 132
         const val PICTURE_SCALE = 0.75f
+        const val SMALL_SCALE = 0.25f
+        const val TUCKED = 1000L
+        /** The blur of the home behind a folder, in dp, and how long it is followed, in seconds. */
+        const val SMEAR = 13.3f
+        const val SMEARS = 0.45f
+        /** How long the bar lasts on an app that is lifted, and how it comes back. */
+        const val CARRIED = 240L
+        const val RETURNS = 170L
+        const val RETURNS_LATE = 30L
         /** From here on the cover is considered to be in place. */
         const val ARRIVAL = 0.975f
         /** How far down the glass is, in dp, when the status bar goes out, and how long it takes. */
         const val BAR_GOES = 75f
-        const val BAR_FADE = 130L
+        const val BAR_FADE = 110L
+        const val BAR_LEAVES = 45L
+        /** Until the status bar is seen again, in milliseconds. */
+        const val HELLO = 265f
         /** The part of the way back in which the wallpaper vanishes. */
         const val VEIL_START = 0.24f
         const val VEIL_END = 0.04f
         const val REBIRTH_DELAY = 3000L
         const val CAMERA_SOURCE = android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_QUICK_AFFORDANCE
     }
+}
+
+/** A picture of the icons of the status bar, and where they are on the screen. */
+internal class AngelCarried(picture: Bitmap, val x: Float, val y: Float) {
+    val image = picture.asImageBitmap()
 }

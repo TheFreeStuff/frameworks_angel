@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
@@ -75,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -89,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -139,6 +142,15 @@ import org.theangelos.ui.theme.AngelTheme
 private val LinkSpecs = listOf("airplane", "wifi", "internet", "cell", "bt", "hotspot")
 private val CardShape = RoundedCornerShape(34.dp)
 private val PillShape = RoundedCornerShape(50)
+
+/** How fast the line of the network goes after the finger. */
+private const val GLIDE = 26f
+
+/** How far down the icons of the status bar turn into those of the control centre. */
+private const val TURNS = 0.39f
+
+/** And when they are themselves again on the way back, in milliseconds. */
+private const val BACK = 230f
 private val Sliders = listOf(AngelControls.BRIGHTNESS, AngelControls.VOLUME)
 
 /** Air at the sides, on top of the margin of the panel. The page glyphs live in it. */
@@ -382,29 +394,119 @@ internal fun AngelGridCenter(
     val holes = remember { AngelHoles() }
     roll.onOut = { context.closePanels() }
     // First the network comes down with the finger, then the buttons and then the grid.
-    val near by remember { derivedStateOf { AngelPanel.reach > 0.9f } }
-    val buttons = animateFloatAsState(if (near) 1f else 0f, tween(100, 0, LinearEasing), label = "buttons")
-    // What is at the end of the status bar comes down at once, and the network a bit later. On the
-    // way back the battery goes up to its place, and the network is lost before.
+    // With a quick finger they are written for the first time when it has already gone by.
+    val buttons = remember { Animatable(0f) }
+    LaunchedEffect(viewModel) {
+        // Nothing has moved before the first time, and it would be as if it were open.
+        snapshotFlow { viewModel.isQsVisibleAndAnyShadeExpanded && AngelPanel.reach > 0.9f }
+            .collectLatest { near ->
+                buttons.animateTo(if (near) 1f else 0f, tween(60, if (near) 50 else 0, LinearEasing))
+            }
+    }
+    // The line does not jump with a quick finger: it goes after it, and arrives in 200 ms.
+    // The spring goes frame by frame, as one that began again each time the finger moves would never
+    // get anywhere.
+    val glide = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(free) {
+        if (!free) return@LaunchedEffect
+        val slowness = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        snapshotFlow { AngelPanel.reach > 0f && AngelPanel.spent == 0f }
+            .collectLatest { comes ->
+                glide.floatValue = 0f
+                if (!comes) return@collectLatest
+                var speed = 0f
+                var last = withFrameNanos { it }
+                while (true) {
+                    val now = withFrameNanos { it }
+                    val time = if (slowness <= 0f) 1f else (now - last) / 1e9f / slowness
+                    last = now
+                    val aim = AngelPanel.reach
+                    val off = glide.floatValue - aim
+                    if (abs(off) < 0.001f && abs(speed) < 0.01f) {
+                        glide.floatValue = aim
+                        speed = 0f
+                        snapshotFlow { AngelPanel.reach }.first { it != aim }
+                        last = withFrameNanos { it }
+                        continue
+                    }
+                    val push = speed + GLIDE * off
+                    val fades = exp(-GLIDE * time)
+                    glide.floatValue = aim + (off + push * time) * fades
+                    speed = (speed - GLIDE * push * time) * fades
+                }
+            }
+    }
+    // What comes down at first are the icons of the status bar themselves. On their way they turn
+    // into the battery with its number, and the network comes from the right.
+    var carried by remember { mutableStateOf<AngelCarried?>(null) }
+    val turned = remember { Animatable(0f) }
+    val carrier = remember { Animatable(0f) }
+    val slide = remember { Animatable(1f) }
+    LaunchedEffect(free) {
+        if (!free) return@LaunchedEffect
+        // On the way back it is them again who arrive, and until then nobody else has them.
+        snapshotFlow { if (AngelPanel.spent > 0f) -1 else if (AngelPanel.reach > 0f) 1 else 0 }
+            .collect { way ->
+                if (way == 1) {
+                    // With the panel open they are not in their place, so the picture is kept.
+                    carried = AngelPanel.lifted
+                    turned.snapTo(0f)
+                    carrier.snapTo(0f)
+                    slide.snapTo(1f)
+                }
+                AngelPanel.cover?.hideIcons(way != 0 && carried != null)
+            }
+    }
+    DisposableEffect(free) { onDispose { AngelPanel.cover?.hideIcons(false) } }
+    LaunchedEffect(visible) {
+        // The next time it begins from nothing, already in its first frame.
+        if (!visible) {
+            glide.floatValue = 0f
+            carried = null
+            turned.snapTo(0f)
+            carrier.snapTo(0f)
+            slide.snapTo(1f)
+            buttons.snapTo(0f)
+        }
+    }
+    LaunchedEffect(free) {
+        if (!free) return@LaunchedEffect
+        snapshotFlow { AngelPanel.reach > 0f && AngelPanel.spent == 0f && glide.floatValue >= TURNS }
+            .collectLatest { turns ->
+                if (turns) {
+                    launch { turned.animateTo(1f, tween(40, easing = LinearEasing)) }
+                    launch { carrier.animateTo(1f, tween(130, easing = LinearEasing)) }
+                    slide.animateTo(0f, spring(1f, 400f))
+                } else if (AngelPanel.spent == 0f) {
+                    turned.snapTo(0f)
+                    carrier.snapTo(0f)
+                    slide.snapTo(1f)
+                }
+            }
+    }
+    // On the way back both go up, the network is lost on its way, and the battery only when it is already
+    // next to the one of the status bar.
     val left = {
         when {
             !free -> shown.value
-            AngelPanel.lift > 0f -> (1f - AngelPanel.lift / 0.25f).coerceIn(0f, 1f)
-            else -> ((AngelPanel.reach - 0.15f) / 0.2f).coerceIn(0f, 1f)
+            AngelPanel.spent > 0f -> ((165f - AngelPanel.spent) / 95f).coerceIn(0f, 1f)
+            else -> carrier.value
         }
     }
     val right = {
         when {
             !free -> shown.value
-            AngelPanel.lift > 0f -> ((0.65f - AngelPanel.lift) / 0.3f).coerceIn(0f, 1f)
-            else -> (AngelPanel.reach / 0.1f).coerceIn(0f, 1f)
+            AngelPanel.spent > 0f && carried != null ->
+                ((BACK - AngelPanel.spent) / 40f).coerceIn(0f, 1f)
+            AngelPanel.spent > 0f -> ((220f - AngelPanel.spent) / 60f).coerceIn(0f, 1f)
+            else -> if (carried == null) carrier.value else turned.value
         }
     }
     val drop = {
         when {
             !free -> rise.value
-            AngelPanel.lift > 0f -> 1f - AngelPanel.lift
-            else -> AngelPanel.reach
+            AngelPanel.spent > 0f -> AngelPanel.battery
+            else -> glide.floatValue
         }
     }
 
@@ -457,11 +559,35 @@ internal fun AngelGridCenter(
                 scaleY = scaleX
             }
         ) {
-            Box(Modifier.fillMaxWidth().height(HEAD)) {
+            var corner by remember { mutableStateOf(Offset.Zero) }
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(HEAD)
+                    .onGloballyPositioned { corner = it.positionOnScreen() }
+                    .drawBehind {
+                        val icons = carried
+                        val leaves = AngelPanel.spent > 0f
+                        if (icons == null || !free || (!leaves && AngelPanel.reach <= 0f)) {
+                            return@drawBehind
+                        }
+                        val seen = 1f - if (leaves) right() else turned.value
+                        if (seen <= 0f) return@drawBehind
+                        drawImage(
+                            icons.image,
+                            Offset(icons.x - corner.x, icons.y - corner.y + (drop() * 72f).dp.toPx()),
+                            alpha = seen,
+                        )
+                    }
+            ) {
                 TopButtons(
                     viewModel,
                     Modifier.offset(y = (-18).dp).graphicsLayer {
-                        alpha = (if (free) buttons.value else shown.value) * (1f - lift.value.coerceIn(0f, 1f))
+                        alpha =
+                            when {
+                                !free -> shown.value
+                                AngelPanel.spent > 0f -> buttons.value * (1f - AngelPanel.spent / 70f).coerceIn(0f, 1f)
+                                else -> buttons.value
+                            } * (1f - lift.value.coerceIn(0f, 1f))
                     },
                     arranging,
                 ) {
@@ -474,6 +600,7 @@ internal fun AngelGridCenter(
                     },
                     left,
                     right,
+                    { if (free && AngelPanel.spent == 0f) slide.value else 0f },
                 )
             }
             Box(

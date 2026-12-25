@@ -58,12 +58,21 @@ import org.theangelos.ui.theme.AngelSignals
 
 /** The line over the grid: the network on the left, and what is on and the battery on the right. */
 @Composable
-internal fun AngelStatusLine(modifier: Modifier, left: () -> Float = { 1f }, right: () -> Float = { 1f }) {
+internal fun AngelStatusLine(
+    modifier: Modifier,
+    left: () -> Float = { 1f },
+    right: () -> Float = { 1f },
+    /** How far both sides still are from their places, from 1 to 0. */
+    slide: () -> Float = { 0f },
+) {
     val status = rememberPhoneStatus()
     val ink = Color.White
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).graphicsLayer { alpha = left() },
+            Modifier.weight(1f).graphicsLayer {
+                alpha = left()
+                translationX = (slide() * 30f).dp.toPx()
+            },
             Arrangement.spacedBy(5.dp),
             Alignment.CenterVertically,
         ) {
@@ -85,7 +94,10 @@ internal fun AngelStatusLine(modifier: Modifier, left: () -> Float = { 1f }, rig
             if (status.wifi) AngelGlyph(AngelR.drawable.angel_glyph_wifi, ink, Modifier.size(20.dp))
         }
         Row(
-            Modifier.graphicsLayer { alpha = right() },
+            Modifier.graphicsLayer {
+                alpha = right()
+                translationX = (slide() * 18f).dp.toPx()
+            },
             Arrangement.spacedBy(5.dp),
             Alignment.CenterVertically,
         ) {

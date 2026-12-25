@@ -220,7 +220,7 @@ internal class AngelBanner(private val cover: AngelCover, private val manager: H
             place()
         } else {
             step(THIN.size - 1f)
-            AngelIsland.perch(RectF(bar))
+            if (!cover.isShown) AngelIsland.perch(RectF(bar))
             barLight = 0f
             gone()
         }

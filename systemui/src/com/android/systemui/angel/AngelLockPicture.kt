@@ -44,8 +44,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -401,17 +402,21 @@ internal fun LockPicture(look: LockLook, paper: Bitmap) {
 
 private val FILTERED = Paint(Paint.FILTER_BITMAP_FLAG)
 
-/** Changes when the minute does. */
+/** Changes when the minute does. A phone that sleeps does not count, so each visit looks again. */
 @Composable
 internal fun rememberTick(): Long {
-    val tick by
-        produceState(System.currentTimeMillis() / DateUtils.MINUTE_IN_MILLIS) {
-            while (true) {
-                val now = System.currentTimeMillis()
-                value = now / DateUtils.MINUTE_IN_MILLIS
-                delay(DateUtils.MINUTE_IN_MILLIS - now % DateUtils.MINUTE_IN_MILLIS + 20)
-            }
+    val visit = AngelPanel.visit
+    var tick by
+        remember(visit) {
+            mutableLongStateOf(System.currentTimeMillis() / DateUtils.MINUTE_IN_MILLIS)
         }
+    LaunchedEffect(visit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            tick = now / DateUtils.MINUTE_IN_MILLIS
+            delay(DateUtils.MINUTE_IN_MILLIS - now % DateUtils.MINUTE_IN_MILLIS + 20)
+        }
+    }
     return tick
 }
 
