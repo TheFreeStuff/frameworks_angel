@@ -7,7 +7,9 @@ package com.android.systemui.angel
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -19,6 +21,10 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.UserHandle
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -38,13 +44,26 @@ object AngelPower {
 
     /** Returns whether it takes the place of the menu. */
     @JvmStatic
-    fun toggle(context: Context, manager: GlobalActionsManager, orHide: Boolean): Boolean {
+    fun toggle(context: Context, manager: GlobalActionsManager, orHide: Boolean): Boolean =
+        toggle(context, manager, orHide, true)
+
+    /** The one of the control centre, that only turns the phone off. */
+    @JvmStatic
+    fun toggleFromPanel(context: Context, manager: GlobalActionsManager): Boolean =
+        toggle(context, manager, true, false)
+
+    private fun toggle(
+        context: Context,
+        manager: GlobalActionsManager,
+        orHide: Boolean,
+        help: Boolean,
+    ): Boolean {
         if (!AngelPanel.isGrid(AngelStyles.current(context))) return false
         sheet?.let {
             if (orHide) it.leave()
             return true
         }
-        sheet = Sheet(context, manager).also { it.arrive() }
+        sheet = Sheet(context, manager, help).also { it.arrive() }
         return true
     }
 
@@ -54,13 +73,15 @@ object AngelPower {
     }
 
     @SuppressLint("ViewConstructor")
-    private class Sheet(context: Context, private val manager: GlobalActionsManager) : View(context) {
+    private class Sheet(
+        context: Context,
+        private val manager: GlobalActionsManager,
+        private val help: Boolean,
+    ) : View(context) {
         private val windows = context.getSystemService(WindowManager::class.java)!!
         private val density = resources.displayMetrics.density
         private val paper = AngelPanel.cover?.wallpaper
         private val lens = AngelLens(density)
-        private val words = RenderNode("AngelPower")
-        private val glass = RuntimeShader(DROP)
         private val text =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 22 * density
@@ -74,18 +95,40 @@ object AngelPower {
                 strokeCap = Paint.Cap.ROUND
                 color = Color.WHITE
             }
-        private val track = RectF()
+        private val small =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 13 * density
+                typeface = AngelLens.font(400)
+                color = 0x99FFFFFF.toInt()
+            }
+        private val phone =
+            context.getDrawable(org.theangelos.ui.R.drawable.angel_glyph_call)!!.mutate().apply {
+                setTint(0x99FFFFFF.toInt())
+            }
+
+        /** One of those that slide. */
+        private inner class Bar(val what: Int, val color: Int) {
+            val track = RectF()
+            val words = RenderNode("AngelPower")
+            val glass = RuntimeShader(DROP)
+            var slid = 0f
+            var back: ValueAnimator? = null
+
+            fun drop() = track.left + track.height() / 2 + slid * (track.width() - track.height())
+        }
+
+        private val bars =
+            if (help) listOf(Bar(OFF, Color.WHITE), Bar(MEDICAL, Color.WHITE), Bar(SOS, RED))
+            else listOf(Bar(OFF, Color.WHITE))
         private val close = RectF()
         private val symbol = RectF()
         private var shown = 0f
-        private var slid = 0f
-        private var grabbed = false
+        private var held: Bar? = null
         private var pressed = false
         private var grabX = 0f
         private var restart = false
         private var leaving = false
         private var fade: ValueAnimator? = null
-        private var back: ValueAnimator? = null
         private val shine =
             ValueAnimator.ofFloat(-0.35f, 1.35f).apply {
                 duration = 2600
@@ -101,7 +144,7 @@ object AngelPower {
 
         init {
             isFocusableInTouchMode = true
-            contentDescription = label()
+            contentDescription = bars.joinToString { label(it) }
         }
 
         fun arrive() {
@@ -158,18 +201,31 @@ object AngelPower {
                 }
         }
 
-        private fun label() =
-            context.getString(if (restart) org.theangelos.ui.R.string.angel_power_restart else org.theangelos.ui.R.string.angel_power_off)
+        private fun label(bar: Bar) =
+            context.getString(
+                when (bar.what) {
+                    MEDICAL -> org.theangelos.ui.R.string.angel_power_medical
+                    SOS -> org.theangelos.ui.R.string.angel_power_sos
+                    else ->
+                        if (restart) org.theangelos.ui.R.string.angel_power_restart
+                        else org.theangelos.ui.R.string.angel_power_off
+                }
+            )
 
         private val side
             get() = 46 * density
 
-        private fun drop() = track.left + track.height() / 2 + slid * (track.width() - track.height())
-
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            val wide = (width - 94 * density).coerceAtMost(330 * density)
+            val wide = (width - 94 * density).coerceAtMost(346 * density)
+            val left = (width - wide) / 2
+            val tall = 84 * density
             val top = 128 * density * (height / density / 844f).coerceIn(0.6f, 1.2f)
-            track.set((width - wide) / 2, top, (width + wide) / 2, top + 84 * density)
+            bars[0].track.set(left, top, left + wide, top + tall)
+            // The two that ask for help are one 124 under the other, around the middle.
+            for (i in 1 until bars.size) {
+                val y = height * 0.513f + (i - 1.5f) * 124 * density
+                bars[i].track.set(left, y - tall / 2, left + wide, y + tall / 2)
+            }
             val y = height * 0.82f
             close.set(width / 2f - 36.5f * density, y - 36.5f * density, width / 2f + 36.5f * density, y + 36.5f * density)
         }
@@ -182,29 +238,15 @@ object AngelPower {
                 fill.alpha = (255 * shown).toInt()
                 canvas.drawBitmap(paper.soft, matrix, fill.apply { isFilterBitmap = true })
             }
-            val gone = slid.coerceIn(0f, 1f)
+            val gone = bars.maxOf { it.slid }.coerceIn(0f, 1f)
             canvas.drawColor(Color.argb(((0.84f + 0.14f * gone) * 255 * shown).toInt(), 0, 0, 0))
 
             canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * shown).toInt())
-            val margin = 10 * density
-            val left = track.left - margin
-            val top = track.top - margin
-            words.setPosition(0, 0, (track.width() + 2 * margin).toInt(), (track.height() + 2 * margin).toInt())
-            val x = drop()
-            glass.setFloatUniform("middle", x - left, track.centerY() - top)
-            glass.setFloatUniform("radius", side)
-            glass.setFloatUniform("unit", density)
-            glass.setFloatUniform("bright", 0.13f + 0.03f * (1 - gone))
-            words.setRenderEffect(RenderEffect.createRuntimeShaderEffect(glass, "content"))
-            val into = words.beginRecording()
-            into.translate(-left, -top)
-            write(into, gone, matrix)
-            words.endRecording()
-            canvas.save()
-            canvas.translate(left, top)
-            canvas.drawRenderNode(words)
-            canvas.restore()
-            power(canvas, x, track.centerY())
+            for (bar in bars) {
+                // While one slides the others go away.
+                val rest = bars.maxOf { if (it === bar) 0f else it.slid }.coerceIn(0f, 1f)
+                if (rest < 1f) paint(canvas, bar, 1 - rest, matrix)
+            }
 
             val size = if (pressed) 1.12f else 1f
             canvas.save()
@@ -225,7 +267,38 @@ object AngelPower {
             canvas.restore()
         }
 
-        private fun write(canvas: Canvas, gone: Float, matrix: Matrix?) {
+        private fun paint(canvas: Canvas, bar: Bar, alpha: Float, matrix: Matrix?) {
+            val track = bar.track
+            val gone = bar.slid.coerceIn(0f, 1f)
+            val margin = 10 * density
+            val left = track.left - margin
+            val top = track.top - margin
+            val words = bar.words
+            words.setPosition(0, 0, (track.width() + 2 * margin).toInt(), (track.height() + 2 * margin).toInt())
+            words.alpha = alpha
+            val x = bar.drop()
+            bar.glass.setFloatUniform("middle", x - left, track.centerY() - top)
+            bar.glass.setFloatUniform("radius", side)
+            bar.glass.setFloatUniform("unit", density)
+            bar.glass.setFloatUniform("bright", 0.13f + 0.03f * (1 - gone))
+            words.setRenderEffect(RenderEffect.createRuntimeShaderEffect(bar.glass, "content"))
+            val into = words.beginRecording()
+            into.translate(-left, -top)
+            write(into, bar, gone, matrix)
+            words.endRecording()
+            canvas.save()
+            canvas.translate(left, top)
+            canvas.drawRenderNode(words)
+            canvas.restore()
+            when (bar.what) {
+                OFF -> power(canvas, x, track.centerY(), alpha)
+                MEDICAL -> star(canvas, x, track.centerY(), alpha)
+                SOS -> sos(canvas, x, track, alpha * (1 - gone), alpha)
+            }
+        }
+
+        private fun write(canvas: Canvas, bar: Bar, gone: Float, matrix: Matrix?) {
+            val track = bar.track
             fill.shader = null
             if (paper != null) {
                 lens.draw(canvas, track, track.height() / 2, paper.soft, matrix, Color.argb(196, 18, 18, 22))
@@ -234,7 +307,11 @@ object AngelPower {
                 fill.color = Color.argb((40 * (1 - gone)).toInt(), 255, 255, 255)
             }
             canvas.drawRoundRect(track, track.height() / 2, track.height() / 2, fill)
-            val label = label()
+            if (bar.what == SOS) {
+                fill.color = Color.argb((28 * (1 - gone)).toInt(), 255, 40, 50)
+                canvas.drawRoundRect(track, track.height() / 2, track.height() / 2, fill)
+            }
+            val label = label(bar)
             val x = (track.left + track.height() + 4 * density + track.right - 20 * density) / 2
             // A long word in another language must also fit.
             text.textSize = 22 * density
@@ -246,14 +323,61 @@ object AngelPower {
             text.shader =
                 LinearGradient(
                     at - reach, 0f, at + reach, 0f,
-                    intArrayOf(0x99FFFFFF.toInt(), Color.WHITE, 0x99FFFFFF.toInt()),
+                    intArrayOf(dim(bar.color), bar.color, dim(bar.color)),
                     null, Shader.TileMode.CLAMP,
                 )
             canvas.drawText(label, x, track.centerY() - (text.ascent() + text.descent()) / 2, text)
         }
 
-        private fun power(canvas: Canvas, x: Float, y: Float) {
-            line.alpha = 255
+        private fun dim(color: Int) = (color and 0xFFFFFF) or (0x99 shl 24)
+
+        private fun star(canvas: Canvas, x: Float, y: Float, alpha: Float) {
+            line.alpha = (255 * alpha).toInt()
+            line.strokeWidth = 7.4f * density
+            line.strokeCap = Paint.Cap.BUTT
+            val arm = 16 * density
+            canvas.save()
+            repeat(3) {
+                canvas.drawLine(x, y - arm, x, y + arm, line)
+                canvas.rotate(60f, x, y)
+            }
+            canvas.restore()
+            line.strokeCap = Paint.Cap.ROUND
+        }
+
+        private fun sos(canvas: Canvas, x: Float, track: RectF, below: Float, alpha: Float) {
+            text.shader = null
+            text.color = RED
+            text.alpha = (255 * alpha).toInt()
+            text.textSize = 22 * density
+            text.typeface = AngelLens.font(700)
+            canvas.drawText("SOS", x, track.centerY() - (text.ascent() + text.descent()) / 2, text)
+            text.typeface = AngelLens.font(400)
+            text.color = Color.WHITE
+            text.alpha = 255
+            line.color = RED
+            line.alpha = (230 * alpha).toInt()
+            line.strokeWidth = 1.6f * density
+            symbol.set(x - side * 0.83f, track.centerY() - side * 0.83f, x + side * 0.83f, track.centerY() + side * 0.83f)
+            canvas.drawArc(symbol, 35f, 110f, false, line)
+            canvas.drawArc(symbol, 215f, 110f, false, line)
+            line.color = Color.WHITE
+            // What it is for.
+            val note = context.getString(org.theangelos.ui.R.string.angel_power_sos_note)
+            val mark = 12 * density
+            val wide = small.measureText(note) + mark + 5 * density
+            val left = (width - wide) / 2
+            val base = track.centerY() + 71 * density
+            small.alpha = (0x99 * below).toInt()
+            canvas.drawText(note, left + mark + 5 * density, base, small)
+            val top = (base + (small.ascent() + small.descent()) / 2 - mark / 2).toInt()
+            phone.setBounds(left.toInt(), top, (left + mark).toInt(), (top + mark).toInt())
+            phone.alpha = (255 * below).toInt()
+            phone.draw(canvas)
+        }
+
+        private fun power(canvas: Canvas, x: Float, y: Float, alpha: Float) {
+            line.alpha = (255 * alpha).toInt()
             line.strokeWidth = 3.8f * density
             val radius = 15 * density
             symbol.set(x - radius, y - radius, x + radius, y + radius)
@@ -274,17 +398,22 @@ object AngelPower {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pressed = close.contains(event.x, event.y)
-                    grabbed = hypot(event.x - drop(), event.y - track.centerY()) < side * 1.2f
-                    grabX = event.x - slid * (track.width() - track.height())
-                    if (grabbed) {
-                        back?.cancel()
-                        postDelayed(swap, 1200)
-                    } else if (!pressed) leave()
+                    val bar =
+                        bars.firstOrNull {
+                            hypot(event.x - it.drop(), event.y - it.track.centerY()) < side * 1.2f
+                        }
+                    held = bar
+                    if (bar != null) {
+                        grabX = event.x - bar.slid * (bar.track.width() - bar.track.height())
+                        bar.back?.cancel()
+                        if (bar.what == OFF) postDelayed(swap, 1200)
+                    } else if (!pressed && bars.none { it.track.contains(event.x, event.y) }) leave()
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (grabbed) {
-                        slid = ((event.x - grabX) / (track.width() - track.height())).coerceIn(0f, 1f)
-                        if (slid > 0.03f) removeCallbacks(swap)
+                    held?.let {
+                        it.slid =
+                            ((event.x - grabX) / (it.track.width() - it.track.height())).coerceIn(0f, 1f)
+                        if (it.slid > 0.03f) removeCallbacks(swap)
                     }
                     pressed = pressed && close.contains(event.x, event.y)
                 }
@@ -295,26 +424,54 @@ object AngelPower {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         leave()
                     }
-                    if (grabbed) {
-                        if (slid > 0.97f && event.actionMasked == MotionEvent.ACTION_UP) {
+                    held?.let { bar ->
+                        if (bar.slid > 0.97f && event.actionMasked == MotionEvent.ACTION_UP) {
                             performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            leaving = true
-                            if (restart) manager.reboot(false, null) else manager.shutdown()
+                            finish(bar)
                         } else {
-                            back =
-                                ValueAnimator.ofFloat(slid, 0f).apply {
+                            bar.back =
+                                ValueAnimator.ofFloat(bar.slid, 0f).apply {
                                     duration = 340
-                                    addUpdateListener { slid = it.animatedValue as Float }
+                                    addUpdateListener { bar.slid = it.animatedValue as Float }
                                     start()
                                 }
                         }
                     }
-                    grabbed = false
+                    held = null
                     pressed = false
                 }
             }
             invalidate()
             return true
+        }
+
+        private fun finish(bar: Bar) {
+            when (bar.what) {
+                MEDICAL -> leave { open(Intent(TelephonyManager.ACTION_EMERGENCY_ASSISTANCE)) }
+                // It does not call by itself: the number is still to be pressed.
+                SOS ->
+                    leave {
+                        context
+                            .getSystemService(TelecomManager::class.java)
+                            ?.createLaunchEmergencyDialerIntent(null)
+                            ?.let(::open)
+                    }
+                else -> {
+                    leaving = true
+                    if (restart) manager.reboot(false, null) else manager.shutdown()
+                }
+            }
+        }
+
+        private fun open(what: Intent) {
+            try {
+                context.startActivityAsUser(
+                    what.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    UserHandle.CURRENT,
+                )
+            } catch (e: ActivityNotFoundException) {
+                Log.w("AngelPower", "Nobody shows it", e)
+            }
         }
 
         override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
@@ -329,6 +486,11 @@ object AngelPower {
             if (!focused && shown == 1f) leave()
         }
     }
+
+    private const val OFF = 0
+    private const val MEDICAL = 1
+    private const val SOS = 2
+    private const val RED = 0xFFFF3B44.toInt()
 
     /** A round lens over whatever has been drawn, that lets the middle through as it is. */
     private const val DROP =

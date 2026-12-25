@@ -5,8 +5,10 @@
 
 package com.android.systemui.angel
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
+import android.view.animation.LinearInterpolator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,6 +21,7 @@ import org.theangelos.ui.settings.AngelStyle
 import org.theangelos.ui.settings.AngelStyles
 import org.theangelos.ui.settings.ControlLayout
 import org.theangelos.ui.settings.rememberAngelStyle
+import kotlin.math.exp
 
 /** What the shade has to know about the control centre while it is a grid. */
 object AngelPanel {
@@ -52,8 +55,55 @@ object AngelPanel {
     var reach by mutableFloatStateOf(1f)
         private set
 
+    /** How much of the way out it has gone since it was let go to close. */
+    internal var lift by mutableFloatStateOf(0f)
+        private set
+
+    /**
+     * How dark it is behind. The finger brings half of it, and the grid the rest when it comes, even
+     * if the finger is still.
+     */
+    @JvmStatic val dark: Float get() = reach * (DUSK + (1f - DUSK) * called)
+
+    /** Told when it gets darker by itself. */
+    @JvmField var onDark: Runnable? = null
+
+    private const val DUSK = 0.53f
+    private var called = 0f
+    private var calling: ValueAnimator? = null
+
+    private fun call(comes: Boolean) {
+        val to = if (comes) 1f else 0f
+        if (aim == to) return
+        aim = to
+        calling?.cancel()
+        calling =
+            ValueAnimator.ofFloat(called, to).apply {
+                duration = 130
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    called = it.animatedValue as Float
+                    onDark?.run()
+                }
+                start()
+            }
+    }
+
+    private var aim = 0f
+
+    private fun uncall() {
+        calling?.cancel()
+        calling = null
+        called = 0f
+        aim = 0f
+    }
+
     private var opening = true
-    private var leaving = 0f
+    // The status bar asks from another thread.
+    @Volatile private var leaving = 0f
+    internal val isGoing: Boolean
+        get() = leaving != 0f
+
     private var before = 0f
 
     /**
@@ -68,13 +118,20 @@ object AngelPanel {
                 before = reach
             }
             presence = 0f
-            reach = (before * at / leaving).coerceIn(0f, 1f)
+            // The panel only keeps the time. Behind it clears sooner than what is over it leaves.
+            val time = (1f - at / leaving).coerceIn(0f, 1f) * LEAVE / 1000f
+            reach = if (at <= 0f) 0f else before * settling(45f * time)
+            lift = 1f - settling(25f * time)
+            // Until the end, as with nothing open the grid would vanish at once.
+            if (at > 0f) return (before * at / leaving).coerceIn(0f, 1f)
         } else {
             leaving = 0f
+            lift = 0f
             if (at <= 0f) opening = true
             if (opening) {
                 // Once there it does not blink if the finger trembles.
                 presence = if (at > CALL * (if (presence > 0f) 0.7f else 1f)) 1f else 0f
+                call(presence > 0f)
                 pull = if (tracking) (at - CALL).coerceAtLeast(0f) else 0f
                 reach = (at / CALL).coerceIn(0f, 1f)
             } else {
@@ -86,6 +143,7 @@ object AngelPanel {
             opening = true
             presence = 0f
             pull = 0f
+            uncall()
         } else if (at >= 1f && !tracking) {
             opening = false
         }
@@ -108,9 +166,17 @@ object AngelPanel {
     internal fun reset() {
         opening = true
         leaving = 0f
+        lift = 0f
         presence = 0f
         pull = 0f
+        uncall()
     }
+
+    /** What is left of the way at [t] for a spring that does not go past its place. */
+    private fun settling(t: Float) = (1f + t) * exp(-t)
+
+    /** In milliseconds, what the grid takes to leave. */
+    const val LEAVE = 340
 
     /** This much of the screen brings the grid. */
     private const val CALL = 0.11f
@@ -138,8 +204,17 @@ object AngelPanel {
 
     internal var cover: AngelCover? = null
 
+    /** The home says that the apps that were open are seen, or not any more. */
+    @JvmStatic
+    fun recents(on: Boolean) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { cover?.recents(on) }
+    }
+
     /** The shade that opens now is the cover, which brings its own background. */
     @JvmStatic fun coversShade(): Boolean = cover?.takesShade == true
+
+    /** The UltraTheme of iOS is the one that is worn. */
+    @JvmStatic fun isWorn(): Boolean = cover?.isEnabled == true
 
     /** The cover is, or would be if it opened now, what the panel moves. */
     @JvmStatic fun isCovering(): Boolean = coversShade() || isCovered()
@@ -173,6 +248,11 @@ object AngelPanel {
     /** The player of Android has no place where the ones of iOS are. */
     @JvmStatic
     fun hidesPlayer(context: Context) = isGrid(AngelStyles.current(context))
+
+    /** Of the icons at the end of the status bar only the plane is there, besides the networks. */
+    @JvmStatic
+    fun hidesIcon(context: Context, slot: String?) =
+        slot != null && '/' !in slot && slot != "airplane" && isGrid(AngelStyles.current(context))
 
     internal fun isGrid(style: AngelStyle) =
         style[AngelOptions.ControlEnabled] && style[AngelOptions.Layout] == ControlLayout.GRID

@@ -67,6 +67,18 @@
     <string name="angel_add_control">Add a Control</string>
     <string name="angel_resize">Resize</string>
     <string name="angel_search_controls">Search Controls</string>
+    <string name="angel_tile_airplane">Airplane Mode</string>
+    <string name="angel_tile_cell">Cellular Data</string>
+    <string name="angel_tile_hotspot">Personal Hotspot</string>
+    <string name="angel_tile_dark">Dark Mode</string>
+    <string name="angel_tile_night">Night Shift</string>
+    <string name="angel_tile_battery">Low Power Mode</string>
+    <string name="angel_tile_record">Screen Recording</string>
+    <string name="angel_tile_mirror">Screen Mirroring</string>
+    <string name="angel_tile_scan">Scan Code</string>
+    <string name="angel_tile_text">Text Size</string>
+    <string name="angel_tile_home">Home</string>
+    <string name="angel_tile_focus">Focus</string>
     <string name="angel_control_brightness">Brightness</string>
     <string name="angel_control_volume">Volume</string>
     <string name="angel_remove">Remove</string>
@@ -105,6 +117,9 @@
         <item quantity="other">%d more notifications</item>
     </plurals>
     <string name="angel_power_off">slide to power off</string>
+    <string name="angel_power_medical">medical ID</string>
+    <string name="angel_power_sos">emergency call</string>
+    <string name="angel_power_sos_note">Slide to Call Emergency Services</string>
     <string name="angel_power_restart">slide to restart</string>
     <string name="angel_passcode_title">Enter Passcode</string>
     <string name="angel_passcode_emergency">Emergency</string>
@@ -143,6 +158,10 @@
     <string name="angel_home_blur">Blur</string>
     <string name="angel_action_qr">Scan Code</string>
     <string name="angel_action_timer">Timer</string>
+    <string name="angel_timer_start">Start Timer</string>
+    <string name="angel_lock_numerals">Numerals</string>
+    <string name="angel_lock_more">More</string>
+    <string name="angel_lock_depth">Depth Effect</string>
     <string name="angel_action_dnd">Do Not Disturb</string>
     <string name="angel_action_mute">Silent Mode</string>
     <string name="angel_widget_battery">Battery</string>
@@ -175,9 +194,25 @@
     <string name="angel_island_charging">Charging</string>
     <string name="angel_island_silent">Silent</string>
     <string name="angel_island_ring">Ring</string>
+    <string name="angel_island_low">Low Battery</string>
+    <string name="angel_island_on">On</string>
+    <string name="angel_island_off">Off</string>
     <string name="angel_island_minutes">%d min</string>
     <string name="angel_island_previous">Previous</string>
     <string name="angel_island_play">Play or pause</string>
     <string name="angel_island_next">Next</string>
     <string name="angel_focus_control">Focus</string>
+    <string name="angel_app_batteries">Batteries</string>
+    <string name="angel_app_calendar">Calendar</string>
+    <string name="angel_app_clock">Clock</string>
+    <string name="angel_app_weather">Weather</string>
+    <string name="angel_widget_status">Status</string>
+    <string name="angel_about_status">Keep track of the battery levels of your devices.</string>
+    <string name="angel_about_day">See what day it is.</string>
+    <string name="angel_about_alarm">See when the next alarm will sound.</string>
+    <string name="angel_about_moon">See the phase of the Moon.</string>
+    <string name="angel_lock_tap">Tap to add widget.</string>
+    <string name="angel_lock_close">Close</string>
+    <string name="angel_cover_art">Album cover</string>
+    <string name="angel_cover_output">Audio output</string>
 </resources>

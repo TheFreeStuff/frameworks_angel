@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,12 +58,12 @@ import org.theangelos.ui.theme.AngelSignals
 
 /** The line over the grid: the network on the left, and what is on and the battery on the right. */
 @Composable
-internal fun AngelStatusLine(modifier: Modifier) {
+internal fun AngelStatusLine(modifier: Modifier, left: () -> Float = { 1f }, right: () -> Float = { 1f }) {
     val status = rememberPhoneStatus()
     val ink = Color.White
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f),
+            Modifier.weight(1f).graphicsLayer { alpha = left() },
             Arrangement.spacedBy(5.dp),
             Alignment.CenterVertically,
         ) {
@@ -83,7 +84,11 @@ internal fun AngelStatusLine(modifier: Modifier) {
             }
             if (status.wifi) AngelGlyph(AngelR.drawable.angel_glyph_wifi, ink, Modifier.size(20.dp))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.graphicsLayer { alpha = right() },
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
             if (status.alarm) Alarm(ink)
             if (status.locked) {
                 AngelGlyph(AngelR.drawable.angel_glyph_rotation, ink, Modifier.size(17.dp))

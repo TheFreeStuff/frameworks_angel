@@ -90,10 +90,15 @@ class AngelType(style: AngelStyle) {
     val capitals = style[AngelOptions.Capitals]
 }
 
+/** The cut of the interface font for figures that fill the screen. */
+val BigFigures: FontFamily = FontFamily((100..900 step 100).map { Font(DeviceFontFamilyName("angel-inter-display"), FontWeight(it)) })
+
 fun fontFamily(typeface: AngelTypeface): FontFamily {
     val name = typeface.family ?: return FontFamily.Default
     val device = DeviceFontFamilyName(name)
-    return FontFamily(LabelWeight.entries.map { Font(device, FontWeight(it.value)) })
+    // Only this one has all of them, and asking the others would make up the ones they lack.
+    val weights = if (typeface == AngelTypeface.INTER) (100..900 step 100).toList() else LabelWeight.entries.map { it.value }
+    return FontFamily(weights.map { Font(device, FontWeight(it)) })
 }
 
 private val LocalAngelColors = staticCompositionLocalOf<AngelColors> { error("No AngelTheme") }

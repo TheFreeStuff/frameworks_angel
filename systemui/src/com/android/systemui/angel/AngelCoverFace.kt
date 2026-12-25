@@ -41,8 +41,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +61,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -68,6 +71,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -80,6 +84,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -89,6 +94,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -113,9 +120,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.theangelos.ui.R
 import org.theangelos.ui.settings.AngelOptions
 import org.theangelos.ui.theme.AngelTheme
@@ -129,10 +138,10 @@ private val MiniListTop = 122.dp
 private val WidgetRoom = 84.dp
 private val CardMargin = 11.dp
 private val CardGap = 8.dp
-private val ButtonSize = 50.dp
-private val ButtonSide = 71.dp
-private val ButtonBottom = 83.dp
-private val BottomRoom = 124.dp
+private val ButtonSize = 60.dp
+private val ButtonSide = 77.dp
+private val ButtonBottom = 81.dp
+private val BottomRoom = 152.dp
 
 /** What the finger may not take from the panel, which is what closes the cover. */
 private val HandleZone = 56.dp
@@ -172,7 +181,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
     val fresh = remember(notices) { notices.filter { it.fresh }.groupBy { it.owner } }
     val older = remember(notices) { notices.filterNot { it.fresh }.groupBy { it.owner } }
     val player = rememberNowPlaying()
-    val hasPlayer = AngelTheme.style[AngelOptions.LockMedia] && player.title != null
+    val hasPlayer = AngelTheme.style[AngelOptions.LockMedia] && player.title != null && !player.isCleared
 
     // Each visit starts from the top, with everything stacked again.
     LaunchedEffect(cover.visit) {
@@ -235,6 +244,42 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         }
     }
 
+    // The cover of the song takes the screen if there is room for it: with nothing new to be read.
+    val bigArt = cover.showsArt && hasPlayer && player.cover != null && fresh.isEmpty()
+    val art = animateFloatAsState(if (bigArt) 1f else 0f, spring(1f, 210f), label = "art")
+    LaunchedEffect(player.cover, cover.showsArt) {
+        val picture = player.cover
+        cover.art =
+            if (picture == null || !cover.showsArt) cover.art
+            else withContext(Dispatchers.Default) { CoverWallpaper.ofArt(picture.asAndroidBitmap()) }
+    }
+    DisposableEffect(Unit) {
+        cover.artShade = { art.value }
+        onDispose { cover.artShade = { 0f } }
+    }
+    val ground = with(density) { remember { CoverGlass(this.density) } }
+    Canvas(Modifier.fillMaxSize()) { drawIntoCanvas { ground.drawArt(it.nativeCanvas, cover.scene(screen)) } }
+    val seen by remember { derivedStateOf { art.value > 0.01f } }
+    var artPlace by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    if (seen) {
+        player.cover?.let { picture ->
+            BigArt(picture, { art.value }, { topPx - listY }, { artPlace = it }) { cover.showsArt = false }
+        }
+        // The colors of the song are over the bar with the network and the battery, so it is
+        // drawn again on them.
+        var turn by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                turn++
+            }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            turn
+            drawIntoCanvas { cover.drawBar(it.nativeCanvas, art.value) }
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().pointerInput(Unit) {
             // Only where there is nothing else, as the cards take their own.
@@ -243,7 +288,11 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                     cover.editLock()
                 },
-                onTap = { cover.turnPicture(LockTurn.TAP) },
+                onTap = {
+                    // The list is over the cover of the song, and takes the finger first.
+                    if (cover.showsArt && artPlace.contains(it)) cover.showsArt = false
+                    else cover.turnPicture(LockTurn.TAP)
+                },
             )
         },
         state = list,
@@ -258,23 +307,34 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
                 Modifier.onSizeChanged { restHeight = it.height },
                 verticalArrangement = Arrangement.spacedBy(CardGap),
             ) {
+                // Each one is over the next, which hides behind it when there is no more room.
+                var depth = 0f
                 for ((owner, group) in fresh) {
-                    key(owner) { Stack("new:$owner", group, open) }
+                    val under = depth--
+                    key(owner) { Stack("new:$owner", group, open, Modifier.zIndex(under)) }
                 }
-                if (hasPlayer) Player(player)
+                if (hasPlayer) {
+                    Clearable({
+                        cover.showsArt = false
+                        player.clear()
+                    }) {
+                        Player(player, { art.value }) { cover.showsArt = !cover.showsArt }
+                    }
+                }
                 if (front.isNotEmpty()) Heading(onClear = { cover.clear(older.values.flatten()) })
                 for ((owner, group) in front) {
-                    key(owner) { Stack("old:$owner", group, open) }
+                    val under = depth--
+                    key(owner) { Stack("old:$owner", group, open, Modifier.zIndex(under)) }
                 }
             }
         }
         if (cover.isLock && groups.isNotEmpty()) {
             item("heading") { Heading(onClear = { cover.clear(older.values.flatten()) }) }
         }
-        items(groups.drop(front.size), key = { "old:" + it.key }) { (owner, group) ->
+        itemsIndexed(groups.drop(front.size), key = { _, it -> "old:" + it.key }) { index, (owner, group) ->
             // On the lock they wait out of sight, and nobody should see them go there.
             val moves = if (cover.isLock) null else spring<IntOffset>(0.86f, 380f)
-            Box(Modifier.animateItem(placementSpec = moves)) { Stack("old:$owner", group, open) }
+            Box(Modifier.zIndex(-1f - index).animateItem(placementSpec = moves)) { Stack("old:$owner", group, open) }
         }
         if (groups.isEmpty()) {
             item("none") {
@@ -282,7 +342,7 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
                     stringResource(R.string.angel_cover_none),
                     17.sp,
                     color = Soft,
-                    modifier = Modifier.fillMaxWidth().sinking().padding(top = 40.dp),
+                    modifier = Modifier.fillMaxWidth().sinking(fades = true).padding(top = 40.dp),
                     centred = true,
                 )
             }
@@ -291,9 +351,9 @@ private fun Face(cover: AngelCover, screen: ScreenSize) {
         item("room") { Spacer(Modifier.height(screenRest(screen))) }
     }
 
-    Clock(look, tall, compact, listTop, listY = { listY })
+    Clock(look, tall, compact, listTop, listY = { listY }, fold = { art.value })
     if (look.widgets.isNotEmpty()) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - art.value }) {
             LockWidgetRow(
                 look.widgets,
                 if (hasCards) {
@@ -416,7 +476,7 @@ private fun rememberMinute(): Long {
 // The date and the clock
 
 @Composable
-private fun Clock(look: LockLook, tall: Dp, compact: Dp, listTop: Dp, listY: () -> Float) {
+private fun Clock(look: LockLook, tall: Dp, compact: Dp, listTop: Dp, listY: () -> Float, fold: () -> Float) {
     val context = LocalContext.current
     val cover = LocalCover.current
     val screen = LocalScreen.current
@@ -431,7 +491,7 @@ private fun Clock(look: LockLook, tall: Dp, compact: Dp, listTop: Dp, listY: () 
         // Once it is as small as it gets, it leaves with the list.
         val pushed = (list - listTop.toPx()).coerceAtMost(0f)
         if (pushed < -ClockTop.toPx() - height) return@Canvas
-        clock.draw(this, look, words, height, pushed, cover.slide, cover.scene(screen))
+        clock.draw(this, look, words, height, pushed, cover.slide, cover.scene(screen), if (look.mini) 1f else fold())
         if (cover.isLock) padlock(cover.isUnlocked, 58.dp.toPx() + pushed)
     }
 }
@@ -489,31 +549,43 @@ private fun Modifier.frosted(radius: Dp, tint: Color = Color.White.copy(alpha = 
         }
 }
 
-/** The cards sink and fade as they reach the buttons, like a pile being formed. */
+/**
+ * The cards wait in a pile over the buttons: of the one that comes next only the lower end is seen,
+ * narrower and behind the last whole one. What is not a card just [fades].
+ */
 @Composable
-private fun Modifier.sinking(): Modifier {
+private fun Modifier.sinking(fades: Boolean = false): Modifier {
     val screen = LocalScreen.current
     var bottom by remember { mutableStateOf(0f) }
     return onGloballyPositioned { bottom = it.positionInRoot().y + it.size.height }
         .graphicsLayer {
-            val limit = screen.height - BottomRoom.toPx() + 4.dp.toPx()
-            val sunk = ((bottom - limit) / (size.height * 0.9f)).coerceIn(0f, 1f)
-            if (sunk > 0f) {
-                transformOrigin = TransformOrigin(0.5f, 0f)
-                scaleX = 1f - sunk * 0.12f
-                scaleY = scaleX
+            val over = bottom - (screen.height - BottomRoom.toPx() + 4.dp.toPx())
+            if (over <= 0f) return@graphicsLayer
+            val sunk = over / (size.height + CardGap.toPx())
+            if (fades) {
                 alpha = (1f - sunk * 1.6f).coerceIn(0f, 1f)
-                translationY = -sunk * size.height * 0.35f
+                return@graphicsLayer
             }
+            val near = sunk.coerceAtMost(1f)
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            scaleX = 1f - near * 0.12f
+            scaleY = scaleX
+            translationY = near * 21.dp.toPx() - over
+            alpha = (1f - (sunk - 1f) * 3f).coerceIn(0f, 1f)
         }
 }
 
 @Composable
-private fun Stack(id: String, group: List<CoverNotice>, open: MutableMap<String, Boolean>) {
+private fun Stack(
+    id: String,
+    group: List<CoverNotice>,
+    open: MutableMap<String, Boolean>,
+    modifier: Modifier = Modifier,
+) {
     val cover = LocalCover.current
     val expanded = open[id] == true && group.size > 1
     Column(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(CardGap),
     ) {
         if (expanded) {
@@ -919,7 +991,7 @@ private fun Choice(label: Int, shown: () -> Float, onClick: () -> Unit) {
 private fun Heading(onClear: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
-            .sinking()
+            .sinking(fades = true)
             .padding(start = 12.dp, end = 2.dp, top = 14.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -978,40 +1050,255 @@ private fun Pill(text: String, onClick: () -> Unit) {
     }
 }
 
+/** Pulled to the left it leaves room for a button that takes it away. */
 @Composable
-private fun Player(player: AngelNowPlaying) {
-    Row(
-        Modifier.fillMaxWidth().sinking().frosted(28.dp).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun Clearable(clear: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val shift = remember { Animatable(0f) }
+    val room = with(LocalDensity.current) { (74.dp + 8.dp).toPx() }
+    var width by remember { mutableStateOf(0) }
+    val leave: () -> Unit = {
+        scope.launch {
+            shift.animateTo(-width * 1.1f, spring(1f, 420f))
+            clear()
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth()
+            .onSizeChanged { width = it.width }
+            .draggable(
+                rememberDraggableState { by ->
+                    scope.launch { shift.snapTo((shift.value + by).coerceAtMost(0f)) }
+                },
+                Orientation.Horizontal,
+                onDragStopped = { speed ->
+                    val end = shift.value + speed * 0.12f
+                    if (end < -width * 0.62f) leave()
+                    else shift.animateTo(if (end < -room * 0.4f) -room else 0f, spring(0.86f, 380f), speed)
+                },
+            )
     ) {
+        val open by remember { derivedStateOf { shift.value < -1f } }
+        if (open) {
+            Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
+                Choice(R.string.angel_cover_clear, { -shift.value / room }, leave)
+            }
+        }
+        Box(Modifier.graphicsLayer { translationX = shift.value }) { content() }
+    }
+}
+
+/** The cover of the song in the middle of the screen, over its own colors. */
+@Composable
+private fun BigArt(
+    picture: ImageBitmap,
+    shown: () -> Float,
+    away: () -> Float,
+    placed: (androidx.compose.ui.geometry.Rect) -> Unit,
+    close: () -> Unit,
+) {
+    val screen = LocalScreen.current
+    val density = LocalDensity.current
+    val height = with(density) { screen.height.toDp() }
+    val side = with(density) { screen.width.toDp() } - CardMargin * 2
+    // Between the date and the card, nearer to the card.
+    val top = (height - BottomRoom - PlayerLow - 70.dp - side).coerceAtLeast(118.dp)
+    val label = stringResource(R.string.angel_cover_art)
+    Box(
+        Modifier.padding(start = CardMargin, top = top)
+            .size(side)
+            .onGloballyPositioned { placed(it.boundsInRoot()) }
+            .graphicsLayer {
+                val t = shown()
+                scaleX = 0.7f + 0.3f * t
+                scaleY = scaleX
+                // It gives way to the list as soon as this comes up.
+                alpha = (t * 1.25f).coerceIn(0f, 1f) * (1f - away() / 110.dp.toPx()).coerceIn(0f, 1f)
+                shadowElevation = 18.dp.toPx() * t
+                shape = RoundedCornerShape(15.dp)
+                clip = true
+            }
+            .tap(label, close)
+    ) {
+        Picture(picture, Modifier.fillMaxSize())
+    }
+}
+
+/** How tall the card of the player is, alone and under the cover of the song. */
+private val PlayerHigh = 165.dp
+private val PlayerLow = 144.dp
+
+/** Measured on the real one: the names go to the middle when the cover leaves for its own place. */
+@Composable
+private fun Player(player: AngelNowPlaying, big: () -> Float, onArt: () -> Unit) {
+    val context = LocalContext.current
+    var at by remember { mutableLongStateOf(player.position()) }
+    /** Where the finger has taken it, from 0 to 1, or less than 0. */
+    var pulled by remember { mutableFloatStateOf(-1f) }
+    LaunchedEffect(player.playing, player.title) {
+        at = player.position()
+        while (player.playing) {
+            delay(500)
+            at = player.position()
+        }
+    }
+    val length = player.length
+    val now = if (pulled >= 0f) (pulled * length).toLong() else at
+    val grown by animateFloatAsState(if (pulled >= 0f) 1f else 0f, spring(0.8f, 420f), label = "seek")
+    BoxWithConstraints(
+        Modifier.fillMaxWidth()
+            .layout { measurable, limits ->
+                val high = lerp(PlayerHigh.toPx(), PlayerLow.toPx(), big()).toInt()
+                val card = measurable.measure(limits.copy(minHeight = high, maxHeight = high))
+                layout(card.width, high) { card.place(0, 0) }
+            }
+            .sinking()
+            .frosted(28.dp)
+    ) {
+        val wide = constraints.maxWidth
+        fun Modifier.at(high: Dp, low: Dp) = offset { IntOffset(0, lerp(high.toPx(), low.toPx(), big()).toInt()) }
+        val name = stringResource(R.string.angel_cover_art)
         Box(
-            Modifier.size(56.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center,
+            Modifier.offset(13.dp, 13.dp)
+                .size(58.dp)
+                .graphicsLayer {
+                    val t = big()
+                    scaleX = 1f - 0.5f * t
+                    scaleY = scaleX
+                    alpha = (1f - t * 1.7f).coerceIn(0f, 1f)
+                }
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.18f))
+                .tap(name, onArt),
+            Alignment.Center,
         ) {
             val art = player.cover
-            if (art != null) Picture(art, Modifier.fillMaxSize())
-            else Glyph(R.drawable.angel_glyph_note, 26.dp)
+            if (art != null) Picture(art, Modifier.fillMaxSize()) else Glyph(R.drawable.angel_glyph_note, 27.dp)
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Label(player.title.orEmpty(), 16.sp, FontWeight.SemiBold)
-            Label(player.artist.orEmpty(), 15.sp, color = Soft)
-        }
-        val previous = stringResource(R.string.angel_cover_previous)
-        val toggle = stringResource(R.string.angel_cover_play)
-        val next = stringResource(R.string.angel_cover_next)
-        Box(Modifier.size(38.dp).tap(previous) { player.previous() }, Alignment.Center) {
-            Glyph(R.drawable.angel_glyph_previous, 24.dp)
-        }
-        Box(Modifier.size(44.dp).tap(toggle) { player.toggle() }, Alignment.Center) {
-            Glyph(
-                if (player.playing) R.drawable.angel_glyph_pause else R.drawable.angel_glyph_play,
-                32.dp,
+        var words by remember { mutableStateOf(0) }
+        Column(
+            Modifier.offset {
+                    val t = big()
+                    IntOffset(
+                        lerp(80.dp.toPx(), (wide - words) / 2f, t).toInt(),
+                        lerp(22.dp.toPx(), 14.dp.toPx(), t).toInt(),
+                    )
+                }
+                .widthIn(max = with(LocalDensity.current) { wide.toDp() } - 80.dp - 46.dp)
+                .onSizeChanged { words = it.width }
+                .pointerInput(player) { detectTapGestures { player.launch(context) } },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Both begin at the same edge until they are in the middle.
+            var first by remember { mutableStateOf(0) }
+            var second by remember { mutableStateOf(0) }
+            fun Modifier.aligned(own: Int) = graphicsLayer {
+                translationX = -(maxOf(first, second) - own) / 2f * (1f - big())
+            }
+            Label(
+                player.title.orEmpty(), 17.sp, FontWeight.SemiBold,
+                modifier = Modifier.onSizeChanged { first = it.width }.aligned(first),
+            )
+            Label(
+                player.artist.orEmpty(), 16.sp, color = Soft,
+                modifier = Modifier.onSizeChanged { second = it.width }.aligned(second),
             )
         }
-        Box(Modifier.size(38.dp).tap(next) { player.next() }, Alignment.Center) {
-            Glyph(R.drawable.angel_glyph_next, 24.dp)
+        Beat(player.playing, Modifier.align(Alignment.TopEnd).at(24.dp, 20.dp).padding(end = 24.dp))
+
+        // Where the song goes. The bar gets thicker while it is held.
+        Row(
+            Modifier.fillMaxWidth().at(76.dp, 53.dp).height(28.dp).padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(moment(now), 12.sp, FontWeight.Medium, Soft, modifier = Modifier.width(35.dp))
+            Canvas(
+                Modifier.weight(1f).fillMaxHeight().pointerInput(player, length) {
+                    if (length <= 0) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val from = player.position().toFloat() / length
+                        var moved = 0f
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            moved += change.position.x - change.previousPosition.x
+                            change.consume()
+                            pulled = (from + moved / size.width).coerceIn(0f, 1f)
+                            if (!change.pressed) break
+                        }
+                        if (moved != 0f) {
+                            player.seek((pulled * length).toLong())
+                            at = (pulled * length).toLong()
+                        }
+                        pulled = -1f
+                    }
+                }
+            ) {
+                val thick = (6 + 4 * grown).dp.toPx()
+                val y = (size.height - thick) / 2
+                val round = androidx.compose.ui.geometry.CornerRadius(thick / 2)
+                drawRoundRect(Color.White.copy(alpha = 0.26f), Offset(0f, y), Size(size.width, thick), round)
+                if (length > 0) {
+                    val done = (now.toFloat() / length).coerceIn(0f, 1f)
+                    drawRoundRect(Color.White.copy(alpha = 0.85f), Offset(0f, y), Size(size.width * done, thick), round)
+                }
+            }
+            Label(
+                "-" + moment((length - now).coerceAtLeast(0)), 12.sp, FontWeight.Medium, Soft,
+                modifier = Modifier.width(38.dp).padding(start = 7.dp),
+            )
+        }
+
+        Box(Modifier.fillMaxWidth().at(105.dp, 83.dp).height(52.dp)) {
+            val previous = stringResource(R.string.angel_cover_previous)
+            val toggle = stringResource(R.string.angel_cover_play)
+            val next = stringResource(R.string.angel_cover_next)
+            Box(Modifier.align(Alignment.Center).offset(x = -80.dp).size(56.dp, 52.dp).tap(previous) { player.previous() }, Alignment.Center) {
+                Glyph(R.drawable.angel_glyph_previous, 38.dp)
+            }
+            Box(Modifier.align(Alignment.Center).size(56.dp, 52.dp).tap(toggle) { player.toggle() }, Alignment.Center) {
+                Glyph(if (player.playing) R.drawable.angel_glyph_pause else R.drawable.angel_glyph_play, 44.dp)
+            }
+            Box(Modifier.align(Alignment.Center).offset(x = 80.dp).size(56.dp, 52.dp).tap(next) { player.next() }, Alignment.Center) {
+                Glyph(R.drawable.angel_glyph_next, 38.dp)
+            }
+            val output = stringResource(R.string.angel_cover_output)
+            Box(
+                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(48.dp).alpha(0.62f).tap(output) {
+                    context.showOutputs()
+                },
+                Alignment.Center,
+            ) {
+                Glyph(R.drawable.angel_glyph_airplay_audio, 21.dp)
+            }
+        }
+    }
+}
+
+private fun lerp(from: Float, to: Float, part: Float) = from + (to - from) * part
+
+private fun moment(time: Long) = "%d:%02d".format(time / 60_000, time / 1000 % 60)
+
+/** Five thin lines that move while it sounds. */
+@Composable
+private fun Beat(playing: Boolean, modifier: Modifier) {
+    val cover = LocalCover.current
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing, cover.isShown) {
+        while (playing && cover.isShown) {
+            time += 0.05f
+            delay(50)
+        }
+    }
+    val loud by animateFloatAsState(if (playing) 1f else 0f, spring(1f, 160f), label = "beat")
+    Canvas(modifier.size(19.dp, 14.dp)) {
+        val pen = size.width / 13
+        for (n in 0 until 6) {
+            val sway = kotlin.math.sin(time * (5.1f + n * 1.3f) + n * 1.7f) * kotlin.math.sin(time * (2.3f + n * 0.7f) + n)
+            val shape = 1f - kotlin.math.abs(n - 2.5f) * 0.16f
+            val high = size.height * (0.14f + loud * shape * (0.34f + 0.5f * kotlin.math.abs(sway))).coerceIn(0.14f, 1f)
+            val x = pen * (1 + 2.2f * n)
+            drawLine(Soft, Offset(x, (size.height - high) / 2), Offset(x, (size.height + high) / 2), pen, StrokeCap.Round)
         }
     }
 }
@@ -1085,7 +1372,7 @@ private fun HoldButton(icon: Int, label: String, on: Boolean, modifier: Modifier
         Image(
             painterResource(icon),
             null,
-            Modifier.size(24.dp),
+            Modifier.size(if (icon == R.drawable.angel_glyph_torch) 39.dp else 32.dp),
             colorFilter = ColorFilter.tint(if (lit > 0.5f) Color.Black else Color.White),
         )
     }

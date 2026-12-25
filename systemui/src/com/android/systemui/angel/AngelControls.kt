@@ -102,9 +102,9 @@ internal object AngelControls {
     fun remove(context: Context, shown: List<Module>, id: String) =
         keep(context, shown.map { if (it.id == id) Module(id, 0, 0, 0, 0) else it })
 
-    fun add(context: Context, id: String) {
+    fun add(context: Context, id: String, span: Span? = null) {
         val rest = modules.filter { it.id != id }
-        save(context, rest + hole(rest.filterNot { it.isGone }, id, spans(id).first()))
+        save(context, rest + hole(rest.filterNot { it.isGone }, id, span ?: spans(id).first()))
     }
 
     /** Puts [module] where it says. Whatever was there looks for the closest hole after it. */

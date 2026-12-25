@@ -8,6 +8,7 @@ package com.android.systemui.angel
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.StatusBarManager
+import android.app.WindowConfiguration
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
@@ -17,10 +18,19 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.database.ContentObserver
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
+import android.net.wifi.WifiClient
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.AlarmClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -54,6 +64,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,6 +81,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -142,12 +154,37 @@ internal sealed interface IslandThing {
         override val key = "charge"
     }
 
+    /** The battery is about to end. */
+    class Low(val level: Int) : IslandThing {
+        override val key = "low"
+    }
+
+    /** The phone lets no one disturb, or has stopped doing it. */
+    class Quiet(val on: Boolean) : IslandThing {
+        override val key = "quiet$on"
+    }
+
+    /** Somebody uses the network of this phone. It stays while they do. */
+    data object Link : IslandThing {
+        override val key = "link"
+    }
+
     class Ring(val silent: Boolean) : IslandThing {
         override val key = "ring$silent"
     }
 
     class Headphones(val name: String, val level: Int) : IslandThing {
         override val key = "headphones"
+    }
+
+    /** The light of the camera. It opens by itself, and it can be made stronger there. */
+    class Torch(val torch: AngelTorch) : IslandThing {
+        override val key = "torch"
+    }
+
+    /** For how long the timer that is about to begin will last. It is only seen open. */
+    data object Dial : IslandThing {
+        override val key = "dial"
     }
 }
 
@@ -157,6 +194,8 @@ internal sealed interface IslandThing {
  */
 object AngelIsland {
     private const val TAG = "AngelIsland"
+    private val LOW = intArrayOf(20, 10, 5)
+    private val Calm = Color(0xFF7D7AFF)
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: Root? = null
@@ -171,6 +210,11 @@ object AngelIsland {
     private var awake by mutableStateOf(true)
     private var barShown by mutableStateOf(true)
     private var upright by mutableStateOf(true)
+    private var torch by mutableStateOf<IslandThing.Torch?>(null)
+    private var guests by mutableStateOf(0)
+
+    /** Whether a call that rings is over it, as if it was the island that had grown. */
+    internal var isCovered by mutableStateOf(false)
     private val unflash = Runnable { flash = null }
 
     /** Whether the island tells what the chips of the status bar would. */
@@ -224,7 +268,10 @@ object AngelIsland {
         isPanelOpen = open
         handler.removeCallbacks(forget)
         // The status bar says it again as soon as it is back, if there is something.
-        if (!open) handler.postDelayed(forget, 900)
+        if (!open) {
+            handler.postDelayed(forget, 900)
+            if (opened == IslandThing.Dial.key) opened = null
+        }
     }
 
     private fun iconOf(
@@ -248,6 +295,29 @@ object AngelIsland {
         return true
     }
 
+    /** Asks how long a timer has to last. Returns whether there is an island to do it. */
+    internal fun dial(context: Context): Boolean {
+        if (!takesChips(context) || root == null || !upright) return false
+        handler.removeCallbacks(unflash)
+        flash = null
+        opened = IslandThing.Dial.key
+        return true
+    }
+
+    private fun startTimer(context: Context, minutes: Int) {
+        opened = null
+        val timer =
+            Intent(AlarmClock.ACTION_SET_TIMER)
+                .putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        try {
+            context.startActivityAsUser(timer, android.os.UserHandle.CURRENT)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Nobody keeps timers", e)
+        }
+    }
+
     private fun tell(thing: IslandThing, time: Long) {
         opened = null
         flash = thing
@@ -255,22 +325,41 @@ object AngelIsland {
         handler.postDelayed(unflash, time)
     }
 
+    /** How bright the bar of the notifications is. */
+    internal const val PERCH_LIGHT = 0.5f
+
+    /** Leaves the bar where a banner has gone for a while, or takes it away if there is none. */
+    internal fun perch(bar: RectF?) {
+        root?.perch(bar)
+    }
+
     /** Puts it on the screen or takes it away, as the user has chosen. */
     internal fun arrange(cover: AngelCover, context: Context, commands: CommandQueue) {
         val style = AngelStyles.current(context)
         // Behind the grid is left two thirds of the light, as measured.
-        AngelPanel.veil = 0.5f * style[AngelOptions.Veil] / AngelOptions.Veil.default.toFloat()
+        AngelPanel.veil = 1.1f * style[AngelOptions.Veil] / AngelOptions.Veil.default.toFloat()
         mode = if (AngelPanel.isGrid(style)) style[AngelOptions.Island] else IslandShow.OFF
         if (mode == IslandShow.OFF) {
             root?.let { it.leave() }
             root = null
             player?.stop()
             player = null
+            torch?.torch?.stop()
+            torch = null
             return
         }
         if (root != null) return
         val now = AngelNowPlaying(context).also { it.start() }
         player = now
+        torch =
+            IslandThing.Torch(
+                AngelTorch(context, handler) { on ->
+                    hidden = hidden - TORCH
+                    // With the card open, whoever turns it off is looking at it.
+                    if (on && awake) opened = TORCH
+                }
+                .also { it.start() }
+            )
         // The cover lives in the window of the shade, and this one is another.
         val own =
             context.applicationContext.createWindowContext(
@@ -292,6 +381,46 @@ object AngelIsland {
         private val density = resources.displayMetrics.density
         private val touched = Rect()
         private var ringer = -1
+        private var battery = -1
+        private var quiet = false
+        private var calmedAt = 0L
+        private val wifi = context.getSystemService(WifiManager::class.java)
+
+        private val sharing =
+            object : WifiManager.SoftApCallback {
+                override fun onStateChanged(state: Int, failure: Int) {
+                    if (state != WifiManager.WIFI_AP_STATE_ENABLED) guests = 0
+                }
+
+                override fun onConnectedClientsChanged(clients: MutableList<WifiClient>) {
+                    guests = clients.size
+                }
+            }
+
+        private fun isQuiet() =
+            Settings.Global.getInt(context.contentResolver, Settings.Global.ZEN_MODE, 0) != 0
+
+        private val calm =
+            object : ContentObserver(handler) {
+                override fun onChange(self: Boolean) {
+                    val now = isQuiet()
+                    if (now == quiet) return
+                    quiet = now
+                    calmedAt = SystemClock.uptimeMillis()
+                    if (awake) tell(IslandThing.Quiet(now), 3000)
+                }
+            }
+
+        /** Told once at each of the steps, and never while it charges. */
+        private fun charged(intent: Intent) {
+            val whole = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            val now = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / whole
+            val before = battery
+            battery = now
+            if (before < 0 || now < 0 || !awake) return
+            if (intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) return
+            if (LOW.any { it in now until before }) tell(IslandThing.Low(now), 2900)
+        }
 
         private val bar =
             object : CommandQueue.Callbacks {
@@ -306,6 +435,7 @@ object AngelIsland {
             object : TaskStackChangeListener {
                 override fun onTaskMovedToFront(task: ActivityManager.RunningTaskInfo) {
                     front = task.topActivity?.packageName ?: task.baseActivity?.packageName ?: ""
+                    if (task.topActivityType != WindowConfiguration.ACTIVITY_TYPE_HOME) cover.recents(false)
                     opened = null
                 }
             }
@@ -319,12 +449,16 @@ object AngelIsland {
                             opened = null
                         }
                         Intent.ACTION_SCREEN_ON -> awake = true
+                        Intent.ACTION_BATTERY_CHANGED -> charged(intent)
                         AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                             val now = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, 2)
                             // The first one only says how it was.
                             if (ringer >= 0 && !isInitialStickyBroadcast) {
                                 val silent = now != AudioManager.RINGER_MODE_NORMAL
-                                if (silent != (ringer != AudioManager.RINGER_MODE_NORMAL)) {
+                                // Not to be disturbed also silences it, and is told by itself.
+                                val calmed =
+                                    quiet || isQuiet() || SystemClock.uptimeMillis() - calmedAt < 1500
+                                if (!calmed && silent != (ringer != AudioManager.RINGER_MODE_NORMAL)) {
                                     tell(IslandThing.Ring(silent), 1900)
                                 }
                             }
@@ -358,6 +492,36 @@ object AngelIsland {
                 },
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
             )
+        }
+
+        private var perch: View? = null
+
+        fun perch(bar: RectF?) {
+            perch?.let {
+                it.animate().cancel()
+                removeView(it)
+            }
+            perch = null
+            if (bar == null) return
+            val view =
+                View(context).apply {
+                    background =
+                        GradientDrawable().apply {
+                            setColor(android.graphics.Color.WHITE)
+                            cornerRadius = bar.height()
+                        }
+                    alpha = PERCH_LIGHT
+                }
+            perch = view
+            addView(
+                view,
+                LayoutParams(bar.width().toInt(), bar.height().toInt().coerceAtLeast(1)).apply {
+                    leftMargin = bar.left.toInt()
+                    topMargin = bar.top.toInt()
+                },
+            )
+            view.animate().alpha(0f).setStartDelay(2600).setDuration(300)
+                .withEndAction { if (perch === view) perch(null) }.start()
         }
 
         fun arrive() {
@@ -400,15 +564,24 @@ object AngelIsland {
                 IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                    addAction(Intent.ACTION_BATTERY_CHANGED)
                     addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
                 },
                 Context.RECEIVER_EXPORTED,
             )
+            quiet = isQuiet()
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ZEN_MODE), false, calm,
+            )
+            wifi?.registerSoftApCallback(context.mainExecutor, sharing)
             turned(resources.configuration)
         }
 
         override fun onDetachedFromWindow() {
             context.unregisterReceiver(news)
+            context.contentResolver.unregisterContentObserver(calm)
+            wifi?.unregisterSoftApCallback(sharing)
+            guests = 0
             TaskStackChangeListeners.getInstance().unregisterTaskStackListener(tasks)
             commands.removeCallback(bar)
             viewTreeObserver.removeOnComputeInternalInsetsListener(this)
@@ -485,30 +658,39 @@ object AngelIsland {
 
         val music =
             remember(player) { IslandThing.Music(player) }
-                .takeIf { player.title != null && isRecent(player) && front != player.owner }
+                .takeIf { player.title != null && !player.isCleared && isRecent(player) && front != player.owner }
         val things =
-            (live + listOfNotNull(music)).filter { it.key !in hidden && !cover.isLock }
-        LaunchedEffect(live.map { it.key }, player.title) {
+            listOfNotNull(torch?.takeIf { (it.torch.isOn || opened == TORCH) && TORCH !in hidden }) +
+                (live + listOfNotNull(IslandThing.Link.takeIf { guests > 0 }, music)).filter {
+                    it.key !in hidden && !cover.isLock
+                }
+        LaunchedEffect(live.map { it.key }, player.title, guests > 0) {
             // Whatever was put aside comes back when it is another thing.
             val now = live.map { it.key }.toSet()
-            hidden = hidden.filter { it in now }.toSet()
+            hidden =
+                hidden
+                    .filter { it in now || it == TORCH || it == IslandThing.Link.key && guests > 0 }
+                    .toSet()
         }
         val told = flash
-        val first = told ?: things.firstOrNull()
-        val isOpen = told == null && first != null && opened == first.key
+        val first = told ?: IslandThing.Dial.takeIf { opened == it.key } ?: things.firstOrNull()
+        val isOpen = told == null && first != null && first !is IslandThing.Link && opened == first.key
         // Open, it takes the whole width and the other one waits.
         val second = if (told == null && !isOpen) things.getOrNull(1) else null
         val shown =
-            awake && upright && (first != null || mode == IslandShow.ALWAYS && (barShown || cover.isShown))
+            awake && upright && !isCovered && (first != null || mode == IslandShow.ALWAYS && (barShown || cover.isShown))
 
         val idle = tall * 3.2f
         val side = tall * 1.36f
         val screen = view.resources.displayMetrics.widthPixels / density
+        val openWide = if (first is IslandThing.Torch) BEAM_WIDTH else screen - 22
         val wide =
             when {
-                isOpen -> screen - 22
-                told is IslandThing.Charge || told is IslandThing.Headphones -> idle + 2 * 78
+                isOpen -> openWide
+                told is IslandThing.Charge || told is IslandThing.Low -> idle * 2.5f
+                told is IslandThing.Headphones -> idle + 2 * 78
                 told is IslandThing.Ring -> idle + 2 * 62
+                told is IslandThing.Quiet -> idle * 1.48f
                 second != null -> idle + side
                 first != null -> idle + 2 * side
                 else -> idle
@@ -517,7 +699,7 @@ object AngelIsland {
         val grow = spring<Dp>(dampingRatio = 0.7f, stiffness = 240f)
         val width by animateDpAsState(if (shown) wide.dp else tall.dp, grow, label = "width")
         val height by animateDpAsState(high.dp, grow, label = "height")
-        val round by animateDpAsState(if (isOpen) 42.dp else (tall / 2).dp, grow, label = "round")
+        val round by animateDpAsState(if (!isOpen) (tall / 2).dp else if (first is IslandThing.Torch) 62.dp else 42.dp, grow, label = "round")
         val split by
             animateFloatAsState(
                 if (second != null) 1f else 0f,
@@ -535,6 +717,16 @@ object AngelIsland {
         // Both parts together stay in the middle.
         val shift = -(tall + GAP) / 2 * split
         val top = middle - tall / 2
+
+        LaunchedEffect(screen) {
+            // What is beside it leaves as its edges come, and is back when they go.
+            snapshotFlow { if (seen < 0.05f) 0f to 0f else width.value to split }
+                .collect { (now, part) ->
+                    val off = (tall + GAP) / 2 * part
+                    if (now == 0f) AngelGap.open(Float.MAX_VALUE, 0f)
+                    else AngelGap.open(((screen - now) / 2 - off) * density, ((screen + now) / 2 + off) * density)
+                }
+        }
 
         LaunchedEffect(shown, first?.key, second?.key, isOpen, wide, high) {
             val area = Rect()
@@ -622,7 +814,8 @@ object AngelIsland {
                     if (thing == null) {
                         Spacer(Modifier.size(1.dp))
                     } else if (open) {
-                        Box(Modifier.requiredWidth((screen - 22).dp).height(high.dp)) {
+                        Box(Modifier.requiredWidth(if (thing is IslandThing.Torch) BEAM_WIDTH.dp else (screen - 22).dp)
+                                .requiredHeight(heightOf(thing, cover).dp)) {
                             Opened(thing, cover)
                         }
                     } else {
@@ -658,9 +851,23 @@ object AngelIsland {
     }
 
     private fun open(thing: IslandThing, cover: AngelCover, view: View) {
+        if (thing is IslandThing.Dial) return
+        if (thing is IslandThing.Torch) {
+            opened = TORCH
+            return
+        }
         opened = null
         when (thing) {
             is IslandThing.Music -> thing.player.launch(view.context)
+            is IslandThing.Link ->
+                try {
+                    view.context.startActivityAsUser(
+                        Intent(Settings.ACTION_TETHER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        android.os.UserHandle.CURRENT,
+                    )
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "No page for the hotspot", e)
+                }
             is IslandThing.Live -> {
                 val notice = noticeOf(thing, cover)
                 if (notice != null) {
@@ -687,6 +894,8 @@ object AngelIsland {
     private fun heightOf(thing: IslandThing, cover: AngelCover): Float =
         when (thing) {
             is IslandThing.Music -> 178f
+            is IslandThing.Dial -> 168f
+            is IslandThing.Torch -> BEAM_HEIGHT
             is IslandThing.Live ->
                 if (kindOf(thing) == Kind.CALL || noticeOf(thing, cover)?.actions.isNullOrEmpty()) 84f
                 else 134f
@@ -743,7 +952,13 @@ object AngelIsland {
                 }
             is IslandThing.Charge -> Words(stringResource(R.string.angel_island_charging), 14.sp)
             is IslandThing.Headphones -> Glyph(R.drawable.angel_glyph_headphones, size, Color.White)
+            is IslandThing.Low -> Words(stringResource(R.string.angel_island_low), 14.sp)
             is IslandThing.Ring -> Bell(thing.silent, size)
+            is IslandThing.Quiet ->
+                Glyph(R.drawable.angel_glyph_moon, size, if (thing.on) Calm else Color(0xFF8E8E93))
+            is IslandThing.Link -> Glyph(R.drawable.angel_glyph_link, size, Color(0xFF30D158))
+            is IslandThing.Dial -> {}
+            is IslandThing.Torch -> Glyph(R.drawable.angel_glyph_torch, size, Color(0xFFE6DEFF))
         }
     }
 
@@ -790,6 +1005,32 @@ object AngelIsland {
         }
     }
 
+    /** How much is left, in red when it is little. */
+    @Composable
+    private fun Battery(level: Int) {
+        val color = if (level <= 20) Color(0xFFFF453A) else Color(0xFF30D158)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Words("${level}%", 14.sp, color)
+            Spacer(Modifier.width(5.dp))
+            Canvas(Modifier.size(25.dp, 12.dp)) {
+                val body = Size(size.width - 3.dp.toPx(), size.height)
+                val corner = CornerRadius(3.8.dp.toPx())
+                drawRoundRect(color.copy(alpha = 0.38f), size = body, cornerRadius = corner)
+                drawRoundRect(
+                    color,
+                    size = Size(body.width * level / 100f, body.height),
+                    cornerRadius = corner,
+                )
+                drawRoundRect(
+                    color.copy(alpha = 0.5f),
+                    Offset(body.width + 1.dp.toPx(), size.height * 0.32f),
+                    Size(2.dp.toPx(), size.height * 0.36f),
+                    CornerRadius(1.dp.toPx()),
+                )
+            }
+        }
+    }
+
     /** What goes after the camera. */
     @Composable
     private fun Trail(thing: IslandThing, alone: Boolean, tall: Float) {
@@ -797,29 +1038,19 @@ object AngelIsland {
             is IslandThing.Music ->
                 if (alone) Waves(thing.player.playing, thing.player.cover, tall * 0.62f)
             is IslandThing.Live -> if (alone) Time(thing, 13.sp)
-            is IslandThing.Charge -> {
-                val color = if (thing.level <= 20) Color(0xFFFF453A) else Color(0xFF30D158)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Words("${thing.level}%", 14.sp, color)
-                    Spacer(Modifier.width(5.dp))
-                    Canvas(Modifier.size(25.dp, 12.dp)) {
-                        val body = Size(size.width - 3.dp.toPx(), size.height)
-                        val corner = CornerRadius(3.8.dp.toPx())
-                        drawRoundRect(color.copy(alpha = 0.38f), size = body, cornerRadius = corner)
-                        drawRoundRect(
-                            color,
-                            size = Size(body.width * thing.level / 100f, body.height),
-                            cornerRadius = corner,
-                        )
-                        drawRoundRect(
-                            color.copy(alpha = 0.5f),
-                            Offset(body.width + 1.dp.toPx(), size.height * 0.32f),
-                            Size(2.dp.toPx(), size.height * 0.36f),
-                            CornerRadius(1.dp.toPx()),
-                        )
-                    }
-                }
-            }
+            is IslandThing.Dial,
+            is IslandThing.Torch -> {}
+            is IslandThing.Charge -> Battery(thing.level)
+            is IslandThing.Low -> Battery(thing.level)
+            is IslandThing.Link -> {}
+            is IslandThing.Quiet ->
+                Words(
+                    stringResource(
+                        if (thing.on) R.string.angel_island_on else R.string.angel_island_off
+                    ),
+                    14.sp,
+                    if (thing.on) Calm else Color(0xFF8E8E93),
+                )
             is IslandThing.Headphones ->
                 if (thing.level in 0..100) {
                     Canvas(Modifier.size((tall * 0.6f).dp)) {
@@ -932,6 +1163,11 @@ object AngelIsland {
     private fun Opened(thing: IslandThing, cover: AngelCover) {
         when (thing) {
             is IslandThing.Music -> Player(thing.player)
+            is IslandThing.Torch -> AngelBeam(thing.torch)
+            is IslandThing.Dial -> {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                AngelDial { startTimer(context, it) }
+            }
             is IslandThing.Live ->
                 if (kindOf(thing) == Kind.CALL) Call(thing, cover) else Activity(thing, cover)
             else -> {}
@@ -1200,5 +1436,6 @@ object AngelIsland {
     }
 
     private const val GAP = 6f
-    private const val ROOM = 240
+    private const val ROOM = 380
+    private const val TORCH = "torch"
 }

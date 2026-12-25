@@ -7,9 +7,11 @@ package com.android.systemui.angel
 
 import android.animation.ValueAnimator
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -166,6 +168,13 @@ constructor(
     internal var visit by mutableIntStateOf(0)
         private set
 
+    /** Whether the cover of what sounds fills the screen, which is remembered until it is touched. */
+    internal var showsArt by mutableStateOf(false)
+    internal var art by mutableStateOf<CoverWallpaper?>(null)
+
+    /** How much of the wallpaper it hides now. */
+    internal var artShade: () -> Float = { 0f }
+
     /** Where the sheet is, for the glass to know what it has behind. */
     internal var slide by mutableFloatStateOf(0f)
         private set
@@ -199,6 +208,7 @@ constructor(
     private val face = FaceView(context)
     private val banner by lazy { AngelBanner(this, headsUp, window) }
     private val root: View? by lazy { window.findViewById(R.id.keyguard_root_view) }
+    private val header: View? by lazy { window.findViewById(R.id.split_shade_status_bar) }
     private val stack: View? by lazy { window.findViewById(R.id.shared_notification_container) }
 
     /** Whether the shade, if it opens now, is the cover. */
@@ -213,6 +223,7 @@ constructor(
         get() = enabled && isShown
 
     override fun start() {
+        AngelVolume.follow(context.applicationContext, background)
         AngelPanel.cover = this
         AngelPanel.addBar { hidden ->
             barless = hidden
@@ -220,10 +231,15 @@ constructor(
         }
         LockLooks.load(context)
         LockFocus.start(context, background)
+        AngelLockEditor.listen(context, background)
         AngelBedside.start(context)
         val scrim = window.findViewById<View>(R.id.scrim_notifications)
         window.addView(pane, window.indexOfChild(scrim) + 1, fill())
         window.addView(face, window.indexOfChild(stack) + 1, fill())
+        // StandBy leaves it lying down, and the glass has to reach the end of the screen again.
+        window.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) window.post(::arrange)
+        }
         face.addView(ComposeView(context).apply { setContent { CoverFace(this@AngelCover) } }, fill())
         window.addView(banner, window.indexOfChild(face) + 1, fill())
         isLock = state.state != StatusBarState.SHADE
@@ -305,12 +321,31 @@ constructor(
         val now = AngelPanel.isGrid(style)
         if (now && !enabled) {
             enabled = true
+            letHomeCount()
             loadWallpaper()
             refresh()
         }
         enabled = now
         AngelIsland.arrange(this, context, commands)
         arrange()
+    }
+
+    /**
+     * The badges of the home screen need its access to the notifications, which nobody gives by
+     * default. It is given once: whoever takes it away later is right.
+     */
+    private fun letHomeCount() {
+        val resolver = context.contentResolver
+        if (Settings.Secure.getInt(resolver, HOME_COUNTS, 0) == 1) return
+        val home = ComponentName(
+            "com.android.launcher3", "com.android.launcher3.notification.NotificationListener")
+        try {
+            context.getSystemService(NotificationManager::class.java)
+                ?.setNotificationListenerAccessGranted(home, true, false)
+            Settings.Secure.putInt(resolver, HOME_COUNTS, 1)
+        } catch (e: RuntimeException) {
+            Log.w("AngelCover", "The home screen will have no badges", e)
+        }
     }
 
     private fun readLock() {
@@ -409,7 +444,9 @@ constructor(
     }
 
     /** The status bar is seen through the glass, bent, until the glass has come down a little. */
-    private fun followBar(on: Boolean) {
+    private fun followBar(wanted: Boolean) {
+        barWanted = wanted
+        val on = wanted && !inRecents
         if (on == barOn) return
         barOn = on
         val view =
@@ -431,6 +468,15 @@ constructor(
             }
     }
 
+    /** Among the apps that were open there is no hour, nor battery. */
+    internal fun recents(on: Boolean) {
+        if (inRecents == on) return
+        inRecents = on && enabled
+        followBar(barWanted)
+    }
+
+    private var inRecents = false
+    private var barWanted = true
     private var barOn = true
     private var barView: View? = null
     private var barFade: ValueAnimator? = null
@@ -467,8 +513,24 @@ constructor(
         }
     }
 
+    /** The bar of the lock screen, that is under everything of this one, drawn as it is now. */
+    internal fun drawBar(canvas: android.graphics.Canvas, seen: Float) {
+        if (!isLock || seen <= 0f) return
+        val bar = window.findViewById<View>(com.android.systemui.res.R.id.keyguard_header) ?: return
+        if (bar.visibility != View.VISIBLE || bar.width == 0) return
+        val at = IntArray(2)
+        bar.getLocationInWindow(at)
+        val x = at[0].toFloat()
+        val y = at[1].toFloat()
+        val layer =
+            canvas.saveLayerAlpha(x, y, x + bar.width, y + bar.height, (255 * seen * bar.alpha).toInt())
+        canvas.translate(x, y)
+        bar.draw(canvas)
+        canvas.restoreToCount(layer)
+    }
+
     internal fun scene(screen: ScreenSize) =
-        CoverScene(screen, wallpaper, behind, if (isLock) 1f else veil)
+        CoverScene(screen, wallpaper, behind, if (isLock) 1f else veil, art, if (art == null) 0f else artShade())
 
     /** The control center is open this much, from 0 to 1. */
     private fun coverWithControls(now: Float) {
@@ -503,6 +565,8 @@ constructor(
         val replaced = open || enabled && isLock && doze < 1f
         stack?.transitionAlpha = if (replaced || enabled && banner.isUp) 0f else 1f
         stack?.visibility = if (replaced) View.INVISIBLE else View.VISIBLE
+        // With only a banner, the icons on top are the ones of the status bar.
+        header?.transitionAlpha = if (enabled && !open) 0f else 1f
     }
 
     /** The window of the shade only takes the keyboard while somebody writes in it. */
@@ -909,6 +973,7 @@ constructor(
     }
 
     private companion object {
+        const val HOME_COUNTS = "angel_home_badges"
         /** Seconds the cover waits for the home screen, and takes to go once it is there. */
         const val PATIENCE = 0.6f
         const val LAST_STRETCH = 0.13f

@@ -29,7 +29,7 @@ internal class CoverBehind(val sharp: Bitmap, val soft: Bitmap)
 @SuppressLint("ViewConstructor")
 internal class AngelPane(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
-    private val radius = 58 * density
+    private val radius = 35 * density
     private val depth = 44 * density
     private val lens = RuntimeShader(LIP)
     private val side = depth
@@ -162,6 +162,7 @@ internal class AngelPane(context: Context) : View(context) {
         lens.setFloatUniform("mixed", wall)
         lens.setFloatUniform("bar", barHeight)
         lens.setFloatUniform("bare", 1f - barSeen)
+        lens.setFloatUniform("island", 42 * density)
         lens.setFloatUniform("inside", inside)
         lens.setFloatUniform("sees", if (sees) 1f else 0f)
         // Assigned again because a paint keeps the values it had when it got the shader.
@@ -221,6 +222,7 @@ uniform float bend;
 uniform float mixed;
 uniform float bar;
 uniform float bare;
+uniform float island;
 uniform float inside;
 uniform float sees;
 
@@ -235,6 +237,8 @@ float sheet(float2 p) {
 }
 
 half3 see(float2 p) {
+    // The island is above the glass, so the glass has nothing of it to bend.
+    if (p.y < bar && abs(p.x - size.x * 0.5) < island) p.y = bar;
     half3 a = behind.eval(p).rgb;
     // The status bar goes out: what is right under it takes its place.
     if (bare > 0.0 && p.y < bar) a = mix(a, behind.eval(float2(p.x, bar)).rgb, half(bare));

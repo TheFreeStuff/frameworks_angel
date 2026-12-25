@@ -58,7 +58,10 @@ internal class AngelNowPlaying(context: Context) {
             override fun onMetadataChanged(metadata: MediaMetadata?) = read(metadata)
 
             override fun onPlaybackStateChanged(state: PlaybackState?) {
+                val before = playing
                 playing = state?.isActive == true
+                // What was cleared comes back when it is played again.
+                if (playing && !before && cleared == owner) cleared = null
             }
 
             override fun onSessionDestroyed() = follow(emptyList())
@@ -74,6 +77,14 @@ internal class AngelNowPlaying(context: Context) {
         sessions?.removeOnActiveSessionsChangedListener(listener)
         controller?.unregisterCallback(callback)
         controller = null
+    }
+
+    /** Taken away from the lock screen and from the island, though it goes on sounding. */
+    val isCleared
+        get() = owner != null && cleared == owner
+
+    fun clear() {
+        cleared = owner
     }
 
     /** Where it goes now, as players only say it when it changes. */
@@ -145,6 +156,9 @@ internal class AngelNowPlaying(context: Context) {
                 ?.asImageBitmap()
     }
 }
+
+/** The app whose player was cleared, for all the places that show it. */
+private var cleared by mutableStateOf<String?>(null)
 
 @Composable
 internal fun rememberNowPlaying(): AngelNowPlaying {

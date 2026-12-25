@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,13 +70,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -106,12 +110,14 @@ import com.android.systemui.res.R
 import com.android.systemui.statusbar.StatusBarState
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.theangelos.ui.R as AngelR
 import org.theangelos.ui.components.AngelGlyph
@@ -147,6 +153,12 @@ private const val CLEAR = 0.75f
 /** From a page to the next one, in parts of the screen. */
 private const val PAGE_STEP = 0.95f
 
+/** What the pages stretch while they go by, and how fast they have to go for all of it, in dp/s. */
+private const val STRETCH = 0.09f
+private const val NARROWER = 0.066f
+private const val CLOSER = 0.03f
+private const val FULL_STRAIN = 800f
+
 /** What grows to have the screen for itself starts this much higher than its page, in dp. */
 private const val SHEET_LIFT = 28f
 
@@ -177,6 +189,32 @@ private class PageRoll(val last: Int) {
         by
     }
 
+    /** How stretched the pages are by their speed, from 0 to 1. */
+    var strain by mutableFloatStateOf(0f)
+        private set
+
+    /** Follows the speed. It stretches at once and takes longer to come back. */
+    suspend fun strain(density: Float) {
+        while (true) {
+            var last = at
+            snapshotFlow { at }.first { it != last }
+            var time = withFrameNanos { it }
+            var half = strain
+            do {
+                val now = withFrameNanos { it }
+                val seconds = ((now - time) / 1e9f).coerceIn(0.001f, 0.05f)
+                time = now
+                val speed = abs(at - last) * step / density / seconds
+                last = at
+                val goal = (speed / FULL_STRAIN).coerceAtMost(1f)
+                val part = 1f - exp(-(if (goal > half) 40f else 22f) * seconds)
+                half += (goal - half) * part
+                strain += (half - strain) * part
+            } while (strain > 0.002f || goal > 0f)
+            strain = 0f
+        }
+    }
+
     val fling =
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
@@ -200,7 +238,10 @@ private class PageRoll(val last: Int) {
 
     private suspend fun settle(page: Int, speed: Float) {
         from = page.coerceIn(0, last)
-        animate(at, from.toFloat(), speed, spring(0.84f, 210f)) { now, _ -> at = now }
+        // As measured, some 8 points beyond its place. However hard the flick, it leaves no faster.
+        animate(at, from.toFloat(), speed.coerceIn(-3f, 3f), spring(0.76f, 245f)) { now, _ ->
+            at = now
+        }
     }
 
     suspend fun go(page: Int) = scroll.scroll { settle(page, 0f) }
@@ -246,7 +287,8 @@ internal fun AngelGridCenter(
                 coroutineScope {
                     launch {
                         val comes = target > shown.value
-                        shown.animateTo(target, tween(if (comes) 150 else 170, 0, LinearEasing))
+                        if (comes) shown.animateTo(target, tween(150, 0, LinearEasing))
+                        else shown.animateTo(target, spring(1f, 289f))
                     }
                     launch { rise.animateTo(target, spring(0.8f, 260f)) }
                 }
@@ -262,6 +304,7 @@ internal fun AngelGridCenter(
     val roll = remember { PageRoll(GridPage.entries.size - 1) }
     val density = LocalDensity.current.density
     roll.step = screen * PAGE_STEP * density
+    LaunchedEffect(roll, density) { roll.strain(density) }
     // Pulled down from the first page it is the same as when it opens.
     val give = {
         rubber(pull.value * screen + (-roll.at).coerceAtLeast(0f) * roll.step / density)
@@ -285,7 +328,7 @@ internal fun AngelGridCenter(
         remember(tiles, placed) { AngelControls.shown(tiles.map { it.spec.spec }, LinkSpecs) }
             .filter { it.id != AngelControls.BRIGHTNESS || viewModel.isBrightnessSliderVisible }
     // While arranging, the line of icons leaves and the grid takes its place.
-    val lift = animateFloatAsState(if (arranging) 1f else 0f, spring(0.9f, 300f), label = "lift")
+    val lift = animateFloatAsState(if (arranging) 1f else 0f, spring(1f, 480f), label = "lift")
     // The grid writes its own line.
     DisposableEffect(view, visible) {
         if (visible) {
@@ -341,8 +384,29 @@ internal fun AngelGridCenter(
     // First the network comes down with the finger, then the buttons and then the grid.
     val near by remember { derivedStateOf { AngelPanel.reach > 0.9f } }
     val buttons = animateFloatAsState(if (near) 1f else 0f, tween(100, 0, LinearEasing), label = "buttons")
-    val line = { if (free) ((AngelPanel.reach - 0.3f) / 0.4f).coerceIn(0f, 1f) else shown.value }
-    val drop = { if (free) AngelPanel.reach else rise.value }
+    // What is at the end of the status bar comes down at once, and the network a bit later. On the
+    // way back the battery goes up to its place, and the network is lost before.
+    val left = {
+        when {
+            !free -> shown.value
+            AngelPanel.lift > 0f -> (1f - AngelPanel.lift / 0.25f).coerceIn(0f, 1f)
+            else -> ((AngelPanel.reach - 0.15f) / 0.2f).coerceIn(0f, 1f)
+        }
+    }
+    val right = {
+        when {
+            !free -> shown.value
+            AngelPanel.lift > 0f -> ((0.65f - AngelPanel.lift) / 0.3f).coerceIn(0f, 1f)
+            else -> (AngelPanel.reach / 0.1f).coerceIn(0f, 1f)
+        }
+    }
+    val drop = {
+        when {
+            !free -> rise.value
+            AngelPanel.lift > 0f -> 1f - AngelPanel.lift
+            else -> AngelPanel.reach
+        }
+    }
 
     // On the lock screen there is a picture behind, which is not for taking away.
     CompositionLocalProvider(LocalAngelHoles provides holes.takeIf { free }) {
@@ -405,16 +469,21 @@ internal fun AngelGridCenter(
                 }
                 AngelStatusLine(
                     Modifier.offset(y = 57.dp).height(20.dp).padding(horizontal = 6.dp).graphicsLayer {
-                        alpha = line() * (1f - lift.value.coerceIn(0f, 1f))
+                        alpha = 1f - lift.value.coerceIn(0f, 1f)
                         translationY = (give() * 0.9f - (1f - drop()) * 72f).dp.toPx()
-                    }
+                    },
+                    left,
+                    right,
                 )
             }
             Box(
                 Modifier.fillMaxWidth().height(height).graphicsLayer {
                     alpha = shown.value
                     translationY =
-                        (give() - tail() - (1f - rise.value) * 12f - lift.value * 46f).dp.toPx()
+                        (give() - tail() - (1f - rise.value) * 12f - lift.value * 46f -
+                                if (free) AngelPanel.lift * 48f else 0f)
+                            .dp
+                            .toPx()
                     // The pages come and go by the edges of the screen.
                     clip = false
                 }
@@ -425,13 +494,29 @@ internal fun AngelGridCenter(
                 CompositionLocalProvider(
                     LocalAngelHoleAlpha provides
                         {
-                            shown.value * (1f - gone())
+                            val left = roll.at.coerceIn(0f, roll.last.toFloat()) - index
+                            shown.value * (1f - gone()) *
+                                (1f - ((left - 0.36f) / 0.27f).coerceIn(0f, 1f))
                         }
                 ) {
                 Column(
                     // When everything fits it must not scroll, or it would keep the flicks.
                     Modifier.fillMaxSize().graphicsLayer {
-                        translationY = (index - roll.at.coerceIn(0f, roll.last.toFloat())) * roll.step
+                        val long = 1f + STRETCH * roll.strain
+                        val away = (index - roll.at.coerceIn(0f, roll.last.toFloat())) * roll.step
+                        // The one that leaves by the top is lost on its way.
+                        val left = roll.at.coerceIn(0f, roll.last.toFloat()) - index
+                        alpha = 1f - ((left - 0.36f) / 0.27f).coerceIn(0f, 1f)
+                        // From the middle of the screen, wherever the page is.
+                        translationY = away * long
+                        transformOrigin =
+                            TransformOrigin(
+                                0.5f,
+                                ((screen / 2f).dp - HEAD).toPx() / size.height.coerceAtLeast(1f),
+                            )
+                        scaleY = long
+                        scaleX =
+                            1f - roll.strain * if (index == GridPage.FAVORITES.ordinal) CLOSER else NARROWER
                     }.then(
                         if (scroll.maxValue in 1 until Int.MAX_VALUE) Modifier.verticalScroll(scroll)
                         else Modifier.verticalScroll(scroll, enabled = false)
@@ -464,7 +549,12 @@ internal fun AngelGridCenter(
                                         ?.toString()
                                         .orEmpty()
                                 },
-                            ) { module, place ->
+                            ) { module, given ->
+                                // Each one gets narrower than what they get together.
+                                val place =
+                                    given.graphicsLayer {
+                                        scaleX = (1f - NARROWER * roll.strain) / (1f - CLOSER * roll.strain)
+                                    }
                                 val spot =
                                     if (module.id !in Sliders) place
                                     else place.onGloballyPositioned { spots[module.id] = it }
@@ -543,6 +633,16 @@ internal fun AngelGridCenter(
     TileListener(tiles, listening)
 }
 
+/** What can be added to the grid, whose controls stay where they are under the sheet. */
+@Composable
+fun AngelAdding(viewModel: QSFragmentComposeViewModel) {
+    val editor = viewModel.containerViewModel.editModeViewModel
+    val adding by editor.isEditing.collectAsState()
+    if (!adding) return
+    val given by editor.tiles.collectAsState(emptyList())
+    AngelTheme { AngelControlGallery(editor, given, Modifier.fillMaxSize()) }
+}
+
 /** Air between the grid and the edge of the screen. */
 private fun sideOf(style: AngelStyle) = GRID_INSET + style[AngelOptions.ControlMargin].dp
 
@@ -556,24 +656,33 @@ private fun Context.closePanels() {
 /** Opens the gallery, [AngelControlGallery]. */
 @Composable
 private fun AddControl(modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier
-            .height(48.dp)
-            .clickable(null, null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
+    Box(
+        modifier.offset(y = (-20).dp).clickable(null, null, role = Role.Button, onClick = onClick).padding(vertical = 9.dp)
     ) {
-        AngelGlyph(
-            AngelR.drawable.angel_glyph_add,
-            AngelTheme.colors.textPrimary,
-            Modifier.size(18.dp),
-        )
-        AngelText(
-            stringResource(AngelR.string.angel_add_control),
-            size = 15.sp,
-            weight = FontWeight.SemiBold,
-        )
+        Row(
+            Modifier.height(31.dp).padding(horizontal = 10.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            // A disc with the plus cut out of it.
+            Canvas(
+                Modifier.size(14.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            ) {
+                drawCircle(Color.White)
+                val half = 3.4.dp.toPx()
+                for (arm in listOf(Offset(half, 0f), Offset(0f, half))) {
+                    drawLine(
+                        Color.Black, center - arm, center + arm, 1.6.dp.toPx(), StrokeCap.Round,
+                        blendMode = BlendMode.Clear,
+                    )
+                }
+            }
+            AngelText(
+                stringResource(AngelR.string.angel_add_control),
+                size = 13.sp,
+                weight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -817,11 +926,13 @@ private fun GridContent(link: AngelLink, content: @Composable (AngelTileState, A
         return
     }
     val hotspot = stringResource(AngelR.string.angel_hotspot)
+    val context = LocalContext.current
     TileContent(tile, wide = false) { state, own ->
         val glyph = AngelGlyphs.ofTile(spec)
         // Here it is a lock, so it lights up when the screen does not turn.
         val shown = if (spec == "rotation") state.with(active = !state.active)
             else if (spec == "hotspot") state.named(hotspot)
+            else if (spec == "alarm") state.doing { if (!AngelIsland.dial(context)) state.onClick() }
             else state
         content(shown) { tint, place ->
             if (spec == "rotation" && !shown.active) {
@@ -1193,7 +1304,7 @@ private fun clock(time: Long, there: Boolean) =
     if (there) DateUtils.formatElapsedTime(time.coerceAtLeast(0) / 1000).removePrefix("0")
     else "--:--"
 
-private fun Context.showOutputs() = sendBroadcast(Intent(OUTPUTS).setPackage(packageName))
+internal fun Context.showOutputs() = sendBroadcast(Intent(OUTPUTS).setPackage(packageName))
 
 @Composable
 private fun Cover(player: AngelNowPlaying, modifier: Modifier, corner: Int) {

@@ -78,6 +78,10 @@ internal data class LockLook(
     val focus: String = "",
     /** When a paper of several pictures goes to the next one. */
     val turn: LockTurn = LockTurn.LOCK,
+    /** The zero of the script the time is written in. */
+    val zero: Char = '0',
+    /** Of the glass of the figures, from deep, 0, to milky, 100. */
+    val veil: Int = 50,
 ) {
     /** The color of a drawn paper, or null when it has none. */
     val paperInk: Int?
@@ -119,9 +123,13 @@ internal data class LockLook(
             .put("homeSoft", homeSoft)
             .put("focus", focus)
             .put("turn", turn.name)
+            .put("zero", zero.toString())
+            .put("veil", veil)
 
     companion object {
         const val PAIR = "pair"
+        /** Of the scripts that have figures of their own. */
+        val ZEROS = listOf('0', '\u0660', '\u0966', '\u09E6', '\u17E0', '\u1040')
         /** Those that are not drawn with a color. */
         private val PICTURES = setOf("file", "mix", "sky")
         const val LOWEST = 78
@@ -154,6 +162,8 @@ internal data class LockLook(
                 json.optBoolean("homeSoft"),
                 json.optString("focus"),
                 LockTurn.entries.firstOrNull { it.name == json.optString("turn") } ?: LockTurn.LOCK,
+                json.optString("zero").firstOrNull()?.takeIf { it in ZEROS } ?: '0',
+                json.optInt("veil", 50).coerceIn(0, 100),
             )
         }
     }
@@ -197,10 +207,23 @@ internal object LockLooks {
         Settings.Secure.putString(context.contentResolver, KEY, json.toString())
     }
 
-    /** Slow. The first time, what there is becomes the first of the collection. */
+    /** Adds one that is already on the phone, and it is the one in use. */
+    fun add(context: Context, look: LockLook) {
+        all = all + look
+        index = all.lastIndex
+        save(context)
+    }
+
+    /**
+     * Slow. What there is becomes the first of the collection, and so does, after the others, a
+     * wallpaper that was put on from another place.
+     */
     fun adopt(context: Context): LockLook? {
-        if (all.isNotEmpty()) return null
+        val isNew = all.isNotEmpty()
+        if (isNew && !LockPapers.isChanged(context)) return null
         val name = LockPapers.adopt(context)
+        if (isNew && name == null) return null
+        LockPapers.note(context)
         val style = AngelStyles.current(context)
         return LockLook(
             paper = name ?: DEFAULT.paper,
@@ -270,6 +293,7 @@ internal object LockLooks {
 /** The pictures behind. All of them have the size of the screen. */
 internal object LockPapers {
     private const val TAG = "AngelLockPapers"
+    private const val HUNG = "angel_lock_paper"
     private const val WIDTH = 1080
     private const val HEIGHT = 2400
     private val kept = LruCache<String, Bitmap>(5)
@@ -376,6 +400,24 @@ internal object LockPapers {
         return Bitmap.createScaledBitmap(soft, WIDTH, HEIGHT, true)
     }
 
+    private fun hung(context: Context): Int {
+        val manager = context.getSystemService(WallpaperManager::class.java) ?: return -1
+        val own = manager.getWallpaperId(WallpaperManager.FLAG_LOCK)
+        return if (own >= 0) own else manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+    }
+
+    /** Remembers which wallpaper is the one of the collection. */
+    fun note(context: Context) {
+        Settings.Secure.putInt(context.contentResolver, HUNG, hung(context))
+    }
+
+    /** Whether the wallpaper has been changed by another hand. */
+    fun isChanged(context: Context): Boolean {
+        val known = Settings.Secure.getInt(context.contentResolver, HUNG, -1)
+        if (known < 0) note(context)
+        return known >= 0 && known != hung(context)
+    }
+
     /** Slow. Puts both on the phone. */
     fun hang(context: Context, look: LockLook) {
         val manager = context.getSystemService(WallpaperManager::class.java) ?: return
@@ -388,6 +430,7 @@ internal object LockPapers {
                 manager.setBitmap(lock, null, true, WallpaperManager.FLAG_LOCK)
                 manager.setBitmap(homeOf(context, look), null, true, WallpaperManager.FLAG_SYSTEM)
             }
+            note(context)
         } catch (e: java.io.IOException) {
             Log.w(TAG, "The wallpaper cannot be set", e)
         }

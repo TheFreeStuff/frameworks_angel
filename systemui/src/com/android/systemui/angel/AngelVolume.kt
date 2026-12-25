@@ -7,7 +7,10 @@ package com.android.systemui.angel
 
 import android.annotation.SuppressLint
 import android.app.ActivityThread
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -19,6 +22,7 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -30,6 +34,7 @@ import androidx.dynamicanimation.animation.SpringForce
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.plugins.VolumeDialogController
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogStateModel
+import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +62,44 @@ object AngelVolume {
     }
 
     /** Shows it instead of the panel of the system. Returns whether it does. */
+    /** The alarms and the alerts go with the ringtone, unless they were told to have their own volume. */
+    fun follow(context: Context, background: Executor) {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val stream = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1)
+                    if (stream == AudioManager.STREAM_RING) background.execute { match(context, audio) }
+                }
+            }
+        context.registerReceiver(
+            receiver,
+            IntentFilter(AudioManager.VOLUME_CHANGED_ACTION),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    private fun match(context: Context, audio: AudioManager) {
+        if (!AngelPanel.isGrid(AngelStyles.current(context))) return
+        val ring = audio.getStreamVolume(AudioManager.STREAM_RING)
+        // In silence the alarms still have to be heard.
+        if (ring == 0) return
+        val part = ring / audio.getStreamMaxVolume(AudioManager.STREAM_RING).toFloat()
+        for ((key, stream) in FOLLOWERS) {
+            if (Settings.Secure.getInt(context.contentResolver, key, 1) != 1) continue
+            val level =
+                (part * audio.getStreamMaxVolume(stream)).roundToInt()
+                    .coerceAtLeast(audio.getStreamMinVolume(stream).coerceAtLeast(1))
+            if (audio.getStreamVolume(stream) != level) audio.setStreamVolume(stream, level, 0)
+        }
+    }
+
+    private val FOLLOWERS =
+        listOf(
+            "angel_match_alarm" to AudioManager.STREAM_ALARM,
+            "angel_match_alerts" to AudioManager.STREAM_NOTIFICATION,
+        )
+
     fun show(controller: VolumeDialogController): Boolean {
         val context = ActivityThread.currentApplication() ?: return false
         if (!AngelPanel.isGrid(AngelStyles.current(context))) return false

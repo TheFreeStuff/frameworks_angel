@@ -39,7 +39,7 @@ internal class CoverWallpaper(val sharp: Bitmap, val soft: Bitmap) {
 
     companion object {
         private const val ZOOM = 1.1f
-        private const val SOFT_WIDTH = 72
+        private const val SOFT_WIDTH = 108
 
         /** Slow: not for the main thread. Null for the wallpapers that move by themselves. */
         fun load(context: Context, width: Int): CoverWallpaper? {
@@ -65,7 +65,28 @@ internal class CoverWallpaper(val sharp: Bitmap, val soft: Bitmap) {
             }
         }
 
-        fun soften(sharp: Bitmap): Bitmap {
+        /** The colors of the cover of a song, with nothing that can be told apart. */
+        fun ofArt(cover: Bitmap): CoverWallpaper {
+            val own = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
+            // By halves until there are only spots.
+            var small = own
+            while (small.width > 24) {
+                small = Bitmap.createScaledBitmap(small, small.width / 2, (small.height / 2).coerceAtLeast(1), true)
+            }
+            small = Bitmap.createScaledBitmap(small, 7, 7, true)
+            val spots = soften(Bitmap.createScaledBitmap(small, SOFT_WIDTH, SOFT_WIDTH, true), SPOTS)
+            val pixels = IntArray(spots.width * spots.height)
+            spots.getPixels(pixels, 0, spots.width, 0, 0, spots.width, spots.height)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                // A bit darker, so that the words are read over a white cover too.
+                pixels[i] = Color.rgb(Color.red(p) * 7 / 10, Color.green(p) * 7 / 10, Color.blue(p) * 7 / 10)
+            }
+            val soft = Bitmap.createBitmap(pixels, spots.width, spots.height, Bitmap.Config.ARGB_8888)
+            return CoverWallpaper(soft, soft)
+        }
+
+        fun soften(sharp: Bitmap, times: Int = SOFT): Bitmap {
             var small = sharp
             // By halves, so that every pixel counts.
             while (small.width > SOFT_WIDTH * 2) {
@@ -75,7 +96,7 @@ internal class CoverWallpaper(val sharp: Bitmap, val soft: Bitmap) {
             small = Bitmap.createScaledBitmap(small, SOFT_WIDTH, h, true)
             val pixels = IntArray(SOFT_WIDTH * h)
             small.getPixels(pixels, 0, SOFT_WIDTH, 0, 0, SOFT_WIDTH, h)
-            repeat(3) {
+            repeat(times) {
                 smear(pixels, SOFT_WIDTH, h, 1, SOFT_WIDTH)
                 smear(pixels, h, SOFT_WIDTH, SOFT_WIDTH, 1)
             }
@@ -102,7 +123,13 @@ internal class CoverWallpaper(val sharp: Bitmap, val soft: Bitmap) {
             }
         }
 
-        private const val REACH = 2
+        private const val REACH = 1
+
+        /** Out of focus, but what is behind is still told apart. */
+        private const val SOFT = 5
+
+        /** With nothing left of what it was. */
+        private const val SPOTS = 14
     }
 }
 
@@ -145,6 +172,7 @@ internal class CoverGlass(private val density: Float) {
 
     private val wall = Layer()
     private val behind = Layer()
+    private val art = Layer()
 
     /** Runs [draw] once for each thing that is seen through the glass now. */
     private inline fun through(scene: CoverScene, left: Float, top: Float, draw: () -> Unit): Boolean {
@@ -175,7 +203,24 @@ internal class CoverGlass(private val density: Float) {
             draw()
             any = true
         }
+        if (scene.shade > 0f && scene.art != null) {
+            val soft = scene.art.soft
+            fill.shader = art.at(soft, left, top) { scene.art.matrix(soft, screen.width, screen.height) }
+            fill.alpha = (scene.shade * 255).toInt()
+            draw()
+            any = true
+        }
         return any
+    }
+
+    /** Only what is behind everything while the cover of a song is there, over the whole screen. */
+    fun drawArt(canvas: Canvas, scene: CoverScene) {
+        val soft = scene.art?.soft ?: return
+        if (scene.shade <= 0f) return
+        fill.colorFilter = null
+        fill.shader = art.at(soft, 0f, 0f) { scene.art.matrix(soft, scene.screen.width, scene.screen.height) }
+        fill.alpha = (scene.shade * 255).toInt()
+        canvas.drawRect(0f, 0f, scene.screen.width.toFloat(), scene.screen.height.toFloat(), fill)
     }
 
     /** [left] and [top] are where the canvas starts on the screen. */
@@ -192,7 +237,8 @@ internal class CoverGlass(private val density: Float) {
         box.set(0f, 0f, width, height)
         fill.colorFilter = null
         if (!through(scene, left, top) { canvas.drawRoundRect(box, radius, radius, fill) }) {
-            veil.color = 0x66000000
+            // For the moment that it takes to know what is behind.
+            veil.color = 0x4D7C8494
             canvas.drawRoundRect(box, radius, radius, veil)
         }
         veil.color = tint
@@ -267,7 +313,7 @@ internal class CoverGlass(private val density: Float) {
                 }
             }
         if (!drawn) {
-            veil.color = Color.WHITE
+            veil.color = 0x8CFFFFFF.toInt()
             write(canvas, figures, veil, pen)
         }
     }
@@ -304,6 +350,9 @@ internal class CoverScene(
     val wallpaper: CoverWallpaper?,
     val behind: CoverBehind?,
     val veil: Float,
+    /** The cover of what sounds, when it takes the place of the wallpaper, and how much it does. */
+    val art: CoverWallpaper? = null,
+    val shade: Float = 0f,
 )
 
 internal data class ScreenSize(val width: Int, val height: Int)

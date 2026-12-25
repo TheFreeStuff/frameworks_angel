@@ -24,6 +24,8 @@ import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -81,13 +83,23 @@ internal val ClockTop = 108.dp
 internal val LockLook.widgetTop
     get() = ClockTop + if (mini) 14.dp else height.dp + 16.dp
 
+/** The [time] with the figures of another script. */
+private fun written(time: String, zero: Char): String =
+    if (zero == '0') time
+    else time.map { if (it in '0'..'9') zero + (it - '0') else it }.joinToString("")
+
 /** What the lock screen writes at the top. */
 internal class LockWords(val time: String, val date: String)
 
 internal fun lockWords(context: Context, now: Long): LockWords {
     val locale = context.resources.configuration.locales[0]
-    val pattern = DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM")
-    val date = DateFormat.format(pattern, now).toString().replaceFirstChar { it.titlecase(locale) }
+    // Short and without any sign between the words: "Thu Dec 24", "Jue 24 dic".
+    val pattern = DateFormat.getBestDateTimePattern(locale, "EEEdMMM")
+    val date =
+        DateFormat.format(pattern, now)
+            .toString()
+            .filter { it != ',' && it != '.' }
+            .replaceFirstChar { it.titlecase(locale) }
     val hours = if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"
     return LockWords(DateFormat.format(hours, now).toString(), date)
 }
@@ -98,17 +110,19 @@ internal class LockClock(private val density: Float) {
     private var figures = Figures(null, 50)
     private var font: AngelTypeface? = null
     private var weight = -1
+    private var zero = '0'
 
     private var ink = 0
+    private var inkVeil = 50
     private var milk: ColorMatrixColorFilter? = null
 
     /** The glass takes the color of the ink, as a stained one would. */
-    private fun stain(color: Color): ColorMatrixColorFilter {
+    private fun stain(color: Color, veil: Int): ColorMatrixColorFilter {
         val argb = color.toArgb()
-        milk?.takeIf { ink == argb }?.let { return it }
+        milk?.takeIf { ink == argb && inkVeil == veil }?.let { return it }
         fun row(at: Int, c: Float, m: FloatArray) {
             m[at * 6] = 0.34f
-            m[at * 5 + 4] = c * 168f
+            m[at * 5 + 4] = c * 168f * (0.5f + veil / 100f)
         }
         val m = FloatArray(20)
         row(0, color.red, m)
@@ -116,7 +130,24 @@ internal class LockClock(private val density: Float) {
         row(2, color.blue, m)
         m[18] = 1f
         ink = argb
+        inkVeil = veil
         return ColorMatrixColorFilter(ColorMatrix(m)).also { milk = it }
+    }
+
+    private var cloud = 0f
+    private var clouded: ColorMatrixColorFilter? = null
+
+    /** Clear glass that gets whiter, up to 1, or darker, down to -1. */
+    private fun milky(much: Float): ColorMatrixColorFilter {
+        clouded?.takeIf { cloud == much }?.let { return it }
+        val keep = 1f - 0.66f * abs(much)
+        val add = if (much > 0) 168f * much else 0f
+        val m =
+            floatArrayOf(
+                keep, 0f, 0f, 0f, add, 0f, keep, 0f, 0f, add, 0f, 0f, keep, 0f, add, 0f, 0f, 0f, 1f, 0f,
+            )
+        cloud = much
+        return ColorMatrixColorFilter(ColorMatrix(m)).also { clouded = it }
     }
 
     /**
@@ -131,12 +162,18 @@ internal class LockClock(private val density: Float) {
         y: Float,
         slide: Float,
         scene: CoverScene,
+        /** From the big clock, 0, to the one that is in the line of the date, 1. */
+        fold: Float = if (look.mini) 1f else 0f,
     ) =
         with(scope) {
-            if (font != look.font || weight != look.weight) {
+            if (font != look.font || weight != look.weight || zero != look.zero) {
                 font = look.font
                 weight = look.weight
-                val family = if (look.font == AngelTypeface.INTER) null else look.font.family
+                zero = look.zero
+                val family =
+                    if (look.font != AngelTypeface.INTER) look.font.family
+                    else if (look.zero == '0') null
+                    else "angel-inter"
                 figures = Figures(family, look.weight)
             }
             val color = look.color
@@ -144,16 +181,23 @@ internal class LockClock(private val density: Float) {
                 val native = canvas.nativeCanvas
                 native.save()
                 native.translate(0f, y)
-                val line = if (look.mini) words.time + "   " + words.date else words.date
-                figures.drawDate(native, line, size.width / 2, 100.dp.toPx(), 21.dp.toPx(), color)
-                if (!look.mini) {
-                    val path = figures.time(words.time, height, density)
+                val time = written(words.time, look.zero)
+                figures.drawLine(
+                    native, time, words.date, size.width / 2, 100.dp.toPx(), 21.dp.toPx(), 24.dp.toPx(),
+                    color, fold, ClockTop.toPx(), height,
+                )
+                if (fold <= 0f) {
+                    val path = figures.time(time, height, density)
                     val left = (size.width - figures.width) / 2
                     val top = ClockTop.toPx()
                     native.translate(left, top)
                     val at = top + y + slide
                     val solid = if (look.solid) color ?: Color.White else null
-                    val stained = color?.takeIf { !look.solid }?.let(::stain)
+                    val stained =
+                        if (look.solid) null
+                        else if (color != null) stain(color, look.veil)
+                        else if (look.veil != 50) milky((look.veil - 50) / 50f)
+                        else null
                     val pen = figures.pen * density
                     glass.drawFigures(native, scene, left, at, path, height, pen, solid, false, stained)
                     if (figures.isTraced) {
@@ -199,17 +243,51 @@ private class Figures(private val family: String?, weight: Int) {
             textSize = 200f
         }
 
-    fun drawDate(
+    private val flying = Path()
+    private val from = RectF()
+    private val to = RectF()
+    private val stretch = Matrix()
+
+    /** The date, which makes room for the time as it comes into the line from [top]. */
+    fun drawLine(
         canvas: android.graphics.Canvas,
+        time: String,
         date: String,
         x: Float,
         base: Float,
         size: Float,
+        gap: Float,
         color: Color?,
+        fold: Float,
+        top: Float,
+        height: Float,
     ) {
         letters.textSize = size
         letters.color = (color ?: Color.White).toArgb()
-        canvas.drawText(date, x, base, letters)
+        if (fold <= 0f) {
+            canvas.drawText(date, x, base, letters)
+            return
+        }
+        val short = letters.measureText(time)
+        val aside = (short + gap) / 2
+        canvas.drawText(date, x + aside * fold, base, letters)
+        val at = x - (letters.measureText(date) + gap) / 2
+        if (fold >= 1f) {
+            canvas.drawText(time, at, base, letters)
+            return
+        }
+        // The figures shrink on their way, and lose what they were stretched.
+        letters.getTextPath(time, 0, time.length, 0f, 0f, flying)
+        flying.computeBounds(from, true)
+        fun mix(a: Float, b: Float) = a + (b - a) * fold
+        val wide = mix(width.coerceAtLeast(from.width()), from.width())
+        val high = mix(height, from.height())
+        val middle = mix(x, at)
+        val start = mix(top, base - from.height())
+        to.set(middle - wide / 2, start, middle + wide / 2, start + high)
+        stretch.setRectToRect(from, to, Matrix.ScaleToFit.FILL)
+        flying.transform(stretch)
+        canvas.drawPath(flying, letters)
     }
 
     fun time(time: String, height: Float, density: Float): Path {
@@ -268,6 +346,8 @@ internal fun LockPicture(look: LockLook, paper: Bitmap) {
     val words = remember(rememberTick()) { lockWords(context, System.currentTimeMillis()) }
     val density = LocalDensity.current.density
     val clock = remember { LockClock(density) }
+    val fold by
+        animateFloatAsState(if (look.mini) 1f else 0f, spring(1f, 270f, 0.0005f), label = "fold")
     // What the glass shows has the same filter as what is around.
     val shown =
         remember(paper, look.filter, look.filterInk) {
@@ -290,7 +370,7 @@ internal fun LockPicture(look: LockLook, paper: Bitmap) {
                 it.nativeCanvas.drawBitmap(shown, matrix, FILTERED)
             }
             clock.draw(
-                this, look, words, look.height.dp.toPx(), 0f, 0f, CoverScene(screen, wallpaper, null, 1f),
+                this, look, words, look.height.dp.toPx(), 0f, 0f, CoverScene(screen, wallpaper, null, 1f), fold,
             )
         }
         if (look.widgets.isNotEmpty()) {
@@ -401,7 +481,50 @@ internal object LockWidgets {
     const val MOON = "moon"
     const val BATTERY_LONG = "battery2"
     const val ALARM_LONG = "alarm2"
-    val ALL = listOf(BATTERY, ALARM, DAY, MOON, BATTERY_LONG, ALARM_LONG)
+
+    /** Who gives some of them. Without a [home] it has no icon of its own. */
+    class App(
+        private val home: android.content.ComponentName?,
+        private val called: Int,
+        val title: Int,
+        val about: Int,
+        val widgets: List<String>,
+    ) {
+        fun name(context: Context): String = context.getString(called)
+
+        /** Slow. */
+        fun icon(context: Context): android.graphics.drawable.Drawable? =
+            try {
+                home?.let {
+                    if (it.className.isEmpty()) context.packageManager.getApplicationIcon(it.packageName)
+                    else context.packageManager.getActivityIcon(it)
+                }
+            } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                null
+            }
+    }
+
+    private fun home(owner: String, screen: String = "") = android.content.ComponentName(owner, screen)
+
+    val APPS =
+        listOf(
+            App(
+                null, R.string.angel_app_batteries, R.string.angel_widget_status,
+                R.string.angel_about_status, listOf(BATTERY, BATTERY_LONG),
+            ),
+            App(
+                home("org.lineageos.etar"), R.string.angel_app_calendar, R.string.angel_widget_day,
+                R.string.angel_about_day, listOf(DAY),
+            ),
+            App(
+                home("com.android.deskclock"), R.string.angel_app_clock, R.string.angel_widget_alarm,
+                R.string.angel_about_alarm, listOf(ALARM, ALARM_LONG),
+            ),
+            App(
+                home("org.theangelos.studio", "org.theangelos.studio.WeatherActivity"),
+                R.string.angel_app_weather, R.string.angel_widget_moon, R.string.angel_about_moon, listOf(MOON),
+            ),
+        )
 
     fun span(id: String) = if (id.endsWith('2')) 2 else 1
 

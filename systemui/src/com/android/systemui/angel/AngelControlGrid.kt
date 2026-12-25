@@ -8,9 +8,10 @@ package com.android.systemui.angel
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +36,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -172,6 +174,7 @@ internal fun ControlGrid(
                                     }
                                 },
                                 onRemove = { onRemove(module.id) },
+                                shown = held == null,
                                 stretching =
                                     Modifier.pointerInput(module.id, pitchPx) {
                                         var reach = Offset.Zero
@@ -242,40 +245,35 @@ private fun Holes(now: List<Module>, rows: Int, cell: Dp, pitch: Dp, onLeave: ()
     }
 }
 
-/** The outline, the minus and the arc. They cover the piece, which does nothing meanwhile. */
+/** The edge, the minus and the drop of glass at the corner. They cover the piece meanwhile. */
 @Composable
 private fun Handles(
     module: Module,
     name: String,
     modifier: Modifier,
     onRemove: () -> Unit,
+    /** They go away while something is being moved. */
+    shown: Boolean,
     stretching: Modifier,
 ) {
     val remove = stringResource(R.string.angel_remove) + " " + name
     val resize = stringResource(R.string.angel_resize) + " " + name
     val big = module.w > 1 && module.h > 1
-    Box(modifier) {
+    val seen by animateFloatAsState(if (shown) 1f else 0f, tween(160), label = "seen")
+    Box(modifier.graphicsLayer { alpha = seen }) {
         Canvas(Modifier.fillMaxSize()) {
-            val line = 2.dp.toPx()
+            val line = 0.9.dp.toPx()
             val radius = if (big) 34.dp.toPx() else size.minDimension / 2
             drawRoundRect(
-                Color.White.copy(alpha = 0.62f),
+                Color.White.copy(alpha = 0.5f),
                 Offset(line / 2, line / 2),
                 Size(size.width - line, size.height - line),
                 CornerRadius(radius - line / 2),
                 Stroke(line),
             )
-            val thick = 9.dp.toPx()
-            val r = radius - line
-            drawArc(
-                Color(0xFFE3E6EC),
-                startAngle = 14f,
-                sweepAngle = 56f,
-                useCenter = false,
-                topLeft = Offset(size.width - line - 2 * r, size.height - line - 2 * r),
-                size = Size(2 * r, 2 * r),
-                style = Stroke(thick, cap = StrokeCap.Round),
-            )
+            val drop = drop(size, radius, 2.5.dp.toPx(), 13.dp.toPx())
+            drawPath(drop, Color.White.copy(alpha = 0.14f))
+            drawPath(drop, Color.White.copy(alpha = 0.75f), style = Stroke(line))
         }
         Box(
             Modifier.align(Alignment.BottomEnd)
@@ -283,19 +281,41 @@ private fun Handles(
                 .semantics { contentDescription = resize }
                 .then(stretching)
         )
-        Box(
-            Modifier.offset((-8).dp, (-8).dp)
+        Canvas(
+            Modifier.offset((-11).dp, (-11).dp)
                 .size(38.dp)
                 .semantics { contentDescription = remove }
-                .clickable(null, null, role = Role.Button, onClick = onRemove),
-            contentAlignment = Alignment.Center,
+                .clickable(null, null, role = Role.Button, onClick = onRemove)
         ) {
-            Box(
-                Modifier.size(22.dp).background(Color(0xE6E3E6EC), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(10.dp, 2.dp).background(Color(0xFF3A3C42), CircleShape))
-            }
+            val line = 0.9.dp.toPx()
+            val radius = 12.5.dp.toPx()
+            drawCircle(Color.White.copy(alpha = 0.18f), radius)
+            drawCircle(Color.White.copy(alpha = 0.75f), radius - line / 2, style = Stroke(line))
+            val half = 5.dp.toPx()
+            drawLine(
+                Color.White,
+                center - Offset(half, 0f),
+                center + Offset(half, 0f),
+                2.dp.toPx(),
+                StrokeCap.Round,
+            )
         }
     }
+}
+
+/** A thick curve that follows the last corner of something of that [size], as an outline. */
+private fun drop(size: Size, radius: Float, inside: Float, thick: Float): Path {
+    val r = radius - inside
+    val middle = Offset(size.width - radius, size.height - radius)
+    val bend = android.graphics.Path()
+    bend.addArc(middle.x - r, middle.y - r, middle.x + r, middle.y + r, 20f, 36f)
+    val pen =
+        android.graphics.Paint().apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = thick
+            strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+    val outline = android.graphics.Path()
+    pen.getFillPath(bend, outline)
+    return outline.asComposePath()
 }

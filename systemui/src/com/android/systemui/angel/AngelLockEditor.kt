@@ -19,11 +19,20 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -31,9 +40,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
@@ -74,16 +86,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -102,6 +122,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import com.android.systemui.compose.ComposeInitializer
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
@@ -111,6 +132,9 @@ import kotlinx.coroutines.withContext
 import org.theangelos.ui.R
 import org.theangelos.ui.components.AngelGlyph
 import org.theangelos.ui.components.AngelText
+import org.theangelos.ui.settings.AngelOptions
+import org.theangelos.ui.settings.AngelSettings
+import org.theangelos.ui.settings.AngelStyles
 import org.theangelos.ui.settings.AngelTypeface
 import org.theangelos.ui.theme.AngelTheme
 import org.theangelos.ui.theme.fontFamily
@@ -169,7 +193,10 @@ private constructor(context: Context, private val background: Executor) : FrameL
                     val paper = LockPapers.bring(context, uri) ?: return@execute
                     handler.post {
                         val at = home
-                        if (at == null) begin(LockLook(paper, homeSoft = true))
+                        val now = draft
+                        // Another picture for the one that is being changed.
+                        if (at == null && now != null) draft = now.copy(paper = paper)
+                        else if (at == null) begin(LockLook(paper, homeSoft = true))
                         else home = at.copy(home = paper, homeSoft = false)
                     }
                 }
@@ -720,7 +747,8 @@ private constructor(context: Context, private val background: Executor) : FrameL
 
     /** The plate of a panel: what is under it, out of focus, and a veil. */
     @Composable
-    private fun Modifier.panelGlass(look: LockLook, full: Size, light: Boolean): Modifier {
+    private fun Modifier.panelGlass(look: LockLook, full: Size, light: Boolean, behind: GraphicsLayer? = null): Modifier {
+        val blurred = rememberGraphicsLayer()
         val scene by
             produceState<CoverWallpaper?>(null, look.paper, look.filter, look.filterInk) {
                 value =
@@ -757,6 +785,12 @@ private constructor(context: Context, private val background: Executor) : FrameL
                             dstSize = androidx.compose.ui.unit.IntSize(width.roundToInt(), height.roundToInt()),
                         )
                     }
+                }
+                if (behind != null && !behind.isReleased && size.minDimension > 0f) {
+                    val blur = 9.dp.toPx()
+                    blurred.renderEffect = BlurEffect(blur, blur, TileMode.Decal)
+                    blurred.record { translate(-at.x, -at.y) { drawLayer(behind) } }
+                    clipPath(outline) { drawLayer(blurred) }
                 }
                 drawPath(outline, Color(veil))
                 drawPath(
@@ -858,6 +892,12 @@ private constructor(context: Context, private val background: Executor) : FrameL
                                 clip = true
                             },
                         )
+                        if (zoom() < 0.001f) {
+                            Box(
+                                Modifier.matchParentSize()
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(CORNER.dp))
+                            )
+                        }
                         val mode = LockFocus.modes.firstOrNull { it.id == look.focus }?.name
                         Row(
                             Modifier.align(Alignment.BottomCenter)
@@ -953,6 +993,8 @@ private constructor(context: Context, private val background: Executor) : FrameL
         fun change(next: LockLook) {
             draft = next
         }
+        val behind = rememberGraphicsLayer()
+        var asks by remember { mutableStateOf(false) }
         Box(
             Modifier.fillMaxSize()
                 // Swiping goes through the filters. Anything else closes the panel.
@@ -975,7 +1017,12 @@ private constructor(context: Context, private val background: Executor) : FrameL
                         way += by
                     }
                 }
-                .pointerInput(Unit) { detectTapGestures { panel = null } }
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        panel = null
+                        asks = false
+                    }
+                }
         ) {
             // The date, or the only line there is with the small clock.
             Framed(
@@ -986,31 +1033,62 @@ private constructor(context: Context, private val background: Executor) : FrameL
             ) {
                 panel = Panel.CLOCK
             }
+            val fold by animateFloatAsState(if (look.mini) 1f else 0f, spring(1f, 270f), label = "fold")
+            if (look.mini && fold < 0.99f) {
+                Box(
+                    Modifier.padding(top = 110.dp)
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                        .height(look.height.dp + 14.dp)
+                        .graphicsLayer { alpha = 1f - fold }
+                        .border(1.3.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
+                )
+            }
             if (!look.mini) ClockFrame(look, panel == Panel.CLOCK, ::change) { panel = Panel.CLOCK }
-            // The panels take the place of what is at the end of the screen.
+            // The panels come over what is at the end of the screen, which is seen through them.
             val rest by animateFloatAsState(if (panel == null) 1f else 0f, label = "rest")
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = rest }) {
+            Box(
+                Modifier.fillMaxSize().drawWithContent {
+                    behind.record { this@drawWithContent.drawContent() }
+                    drawLayer(behind)
+                }
+            ) {
                 val room =
                     if (look.widgetsUp) Modifier.align(Alignment.TopCenter).padding(top = look.widgetTop - 6.dp)
-                    else Modifier.align(Alignment.BottomCenter).padding(bottom = 146.dp)
-                Framed(
+                    else Modifier.align(Alignment.BottomCenter).padding(bottom = 143.dp)
+                if (panel == null || panel == Panel.WIDGETS) Framed(
                     room
-                        .padding(horizontal = 22.dp)
+                        .padding(horizontal = 16.dp)
                         .fillMaxWidth()
-                        .height(84.dp),
-                    18.dp,
+                        .height(90.dp),
+                    16.dp,
                     stringResource(R.string.angel_lock_widgets),
                     panel == Panel.WIDGETS,
                 ) {
                     panel = Panel.WIDGETS
                 }
-                if (look.widgets.isEmpty()) {
+                if (panel == null || panel == Panel.WIDGETS) {
+                    // Over the widgets, which are part of the picture, what takes them away.
+                    val row =
+                        if (look.widgetsUp) Modifier.align(Alignment.TopCenter).padding(top = look.widgetTop)
+                        else Modifier.align(Alignment.BottomCenter).padding(bottom = 152.dp)
+                    Row(row, Arrangement.spacedBy(10.dp)) {
+                        for (id in look.widgets) {
+                            Box(Modifier.size(if (LockWidgets.span(id) == 2) 154.dp else 72.dp, 72.dp)) {
+                                Minus(Modifier.offset((-9).dp, (-9).dp), stringResource(LockWidgets.title(id))) {
+                                    change(look.copy(widgets = look.widgets - id))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (look.widgets.isEmpty() && (panel == null || panel == Panel.WIDGETS)) {
                     Row(
-                        room.height(84.dp),
+                        room.height(90.dp),
                         Arrangement.spacedBy(6.dp),
                         Alignment.CenterVertically,
                     ) {
-                        AngelGlyph(R.drawable.angel_glyph_add, Color.White, Modifier.size(14.dp))
+                        PlusDisc(17.dp)
                         AngelText(
                             stringResource(R.string.angel_lock_widgets).uppercase(),
                             color = Color.White,
@@ -1047,6 +1125,35 @@ private constructor(context: Context, private val background: Executor) : FrameL
                             Color.White,
                             Modifier.size(22.dp),
                         )
+                    }
+                }
+                if (look.paper.startsWith("file:")) {
+                    val small by
+                        produceState<Bitmap?>(null, look.paper) {
+                            value = withContext(Dispatchers.IO) { LockPapers.load(context, look.paper) }
+                        }
+                    val other = stringResource(R.string.angel_lock_photos)
+                    Box(
+                        Modifier.align(Alignment.BottomStart)
+                            .padding(bottom = 246.dp, start = 35.dp)
+                            .size(50.dp, 40.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .semantics { contentDescription = other }
+                            .clickable(null, null, role = Role.Button) { choosePhoto() }
+                    ) {
+                        small?.let {
+                            androidx.compose.foundation.Image(
+                                it.asImageBitmap(),
+                                null,
+                                Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            )
+                        }
+                    }
+                    if (!look.filter.hasInk) {
+                        More(Modifier.align(Alignment.BottomEnd).padding(bottom = 248.dp, end = 45.dp)) {
+                            asks = !asks
+                        }
                     }
                 }
                 if (look.filter.hasInk || look.paperInk != null) {
@@ -1096,8 +1203,12 @@ private constructor(context: Context, private val background: Executor) : FrameL
                     Dots(LockFilter.entries.size, look.filter.ordinal)
                 }
             }
+            DepthMenu(asks && panel == null, Modifier.align(Alignment.BottomEnd))
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 26.dp).padding(top = 28.dp),
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 26.dp)
+                    .padding(top = 28.dp)
+                    .graphicsLayer { alpha = rest },
                 Arrangement.SpaceBetween,
             ) {
                 TopPill(stringResource(android.R.string.cancel)) { draft = null }
@@ -1107,7 +1218,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
                     if (isNew) ready = look else finish(look)
                 }
             }
-            Panels(panel, look, full, ::change) { panel = null }
+            Panels(panel, look, full, behind, ::change) { panel = null }
         }
     }
 
@@ -1160,6 +1271,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
         panel: Panel?,
         look: LockLook,
         full: Size,
+        behind: GraphicsLayer,
         change: (LockLook) -> Unit,
         close: () -> Unit,
     ) {
@@ -1168,20 +1280,24 @@ private constructor(context: Context, private val background: Executor) : FrameL
         AnimatedVisibility(
             panel != null,
             Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(spring(0.86f, 320f)) { it } + fadeIn(),
-            exit = slideOutVertically(spring(1f, 420f)) { it } + fadeOut(),
+            // Measured: it stops without a bounce, and it is never see-through on its way.
+            enter = slideInVertically(spring(1f, 270f)) { it },
+            exit = slideOutVertically(spring(1f, 270f)) { it },
         ) {
             Column(
-                Modifier.padding(6.dp)
+                Modifier.padding(6.7.dp)
                     .fillMaxWidth()
-                    .panelGlass(look, full, light = false)
+                    .panelGlass(look, full, light = false, behind)
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .padding(vertical = 18.dp)
+                    .then(
+                        if (last == Panel.WIDGETS) Modifier.height((full.height * 0.545f).dp)
+                        else Modifier.padding(vertical = 20.dp)
+                    )
             ) {
                 when (last) {
                     Panel.CLOCK -> ClockPanel(look, change)
                     Panel.COLOR -> ColorPanel(look, change)
-                    Panel.WIDGETS -> WidgetPanel(look, change)
+                    Panel.WIDGETS -> WidgetPanel(look, change, close)
                     Panel.EMOJI -> EmojiPanel(look, change)
                     Panel.TURN -> TurnPanel(look, change)
                     Panel.LEFT ->
@@ -1200,7 +1316,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
     }
 
     @Composable
-    private fun PanelTitle(text: String, end: @Composable () -> Unit = {}) {
+    private fun PanelTitle(text: String, start: @Composable () -> Unit = {}, end: @Composable () -> Unit = {}) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(34.dp)) {
             AngelText(
                 text,
@@ -1209,6 +1325,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
                 size = 17.sp,
                 weight = FontWeight.SemiBold,
             )
+            Box(Modifier.align(Alignment.CenterStart)) { start() }
             Box(Modifier.align(Alignment.CenterEnd)) { end() }
         }
     }
@@ -1216,7 +1333,22 @@ private constructor(context: Context, private val background: Executor) : FrameL
     @Composable
     private fun ColumnScope.ClockPanel(look: LockLook, change: (LockLook) -> Unit) {
         val mini = stringResource(R.string.angel_lock_mini)
-        PanelTitle(stringResource(R.string.angel_lock_font)) {
+        /** Whether it is the scripts what can be chosen, and not the fonts. */
+        var scripts by remember { mutableStateOf(false) }
+        val world = stringResource(R.string.angel_lock_numerals)
+        PanelTitle(
+            stringResource(if (scripts) R.string.angel_lock_numerals else R.string.angel_lock_font),
+            start = {
+                Canvas(
+                    Modifier.size(34.dp)
+                        .semantics { contentDescription = world }
+                        .clickable(null, null, role = Role.Button) { scripts = !scripts }
+                        .padding(4.5.dp)
+                ) {
+                    globe()
+                }
+            },
+        ) {
             // A line over a block: the small clock and the big one.
             Column(
                 Modifier.size(34.dp)
@@ -1238,52 +1370,66 @@ private constructor(context: Context, private val background: Executor) : FrameL
                 )
             }
         }
-        if (!look.mini) {
-            Row(
-                Modifier.padding(top = 14.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp),
-                Arrangement.spacedBy(12.dp),
-            ) {
-                for (font in FONTS) {
+        Row(
+            Modifier.padding(top = 23.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 27.dp),
+            Arrangement.spacedBy(22.dp),
+        ) {
+            if (scripts) {
+                for (zero in LockLook.ZEROS) {
                     Box(
-                        Modifier.size(70.dp, 60.dp)
-                            .semantics { contentDescription = font.name.lowercase().replace('_', ' ') }
+                        Modifier.size(74.dp, 61.dp)
                             .border(
                                 1.5.dp,
-                                Color.White.copy(alpha = if (font == look.font) 0.6f else 0f),
-                                RoundedCornerShape(14.dp),
+                                Color.White.copy(alpha = if (zero == look.zero) 0.6f else 0f),
+                                RoundedCornerShape(12.dp),
                             )
-                            .clickable(null, null, role = Role.RadioButton) {
-                                change(look.copy(font = font))
-                            },
+                            .clickable(null, null, role = Role.RadioButton) { change(look.copy(zero = zero)) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        AngelText(
-                            "12",
-                            color = Color.White,
-                            size = 38.sp,
-                            weight = FontWeight.Medium,
-                            font = fontFamily(font),
-                        )
+                        AngelText("${zero + 1}${zero + 2}", color = Color.White, size = 40.sp, weight = FontWeight.Medium)
                     }
                 }
+            } else for (font in FONTS) {
+                Box(
+                    Modifier.size(74.dp, 61.dp)
+                        .semantics { contentDescription = font.name.lowercase().replace('_', ' ') }
+                        .border(
+                            1.5.dp,
+                            Color.White.copy(alpha = if (font == look.font) 0.6f else 0f),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .clickable(null, null, role = Role.RadioButton) {
+                            change(look.copy(font = font))
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AngelText(
+                        "12",
+                        color = Color.White,
+                        size = 44.sp,
+                        weight = FontWeight.Medium,
+                        font = fontFamily(font),
+                    )
+                }
             }
-            Slider(look.weight, Color.White, Modifier.padding(top = 16.dp)) {
+        }
+        AnimatedVisibility(!look.mini, enter = GROW, exit = SHRINK) {
+            Slider(look.weight, Color.White, Modifier.padding(top = 15.dp), wedge = true) {
                 change(look.copy(weight = it))
             }
-            Box(
-                Modifier.padding(horizontal = 26.dp, vertical = 14.dp)
-                    .fillMaxWidth()
-                    .height(0.7.dp)
-                    .background(Color.White.copy(alpha = 0.14f))
-            )
-        } else {
-            Spacer(Modifier.height(18.dp))
         }
+        Box(
+            Modifier.padding(horizontal = 27.dp)
+                .padding(top = 24.dp, bottom = 24.dp)
+                .fillMaxWidth()
+                .height(0.7.dp)
+                .background(Color.White.copy(alpha = 0.14f))
+        )
         Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-            Arrangement.spacedBy(20.dp),
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 27.dp),
+            Arrangement.spacedBy(11.6.dp),
             Alignment.CenterVertically,
         ) {
             // The first one is no color: it comes from the wallpaper.
@@ -1300,13 +1446,18 @@ private constructor(context: Context, private val background: Executor) : FrameL
                 }
             }
         }
-        if (look.ink != 0) {
-            Slider(look.tone, Color(look.ink), Modifier.padding(top = 16.dp)) {
-                change(look.copy(tone = it))
+        AnimatedVisibility(look.ink != 0, enter = GROW, exit = SHRINK) {
+            var last by remember { mutableStateOf(look.ink) }
+            if (look.ink != 0) last = look.ink
+            InkSlider(100 - look.tone, Color(last), Modifier.padding(top = 24.dp)) {
+                change(look.copy(tone = 100 - it))
             }
         }
-        if (!look.mini) {
-            Row(Modifier.padding(top = 18.dp).padding(horizontal = 60.dp).height(38.dp)) {
+        AnimatedVisibility(!look.mini && !look.solid, enter = GROW, exit = SHRINK) {
+            Slider(look.veil, Color.White, Modifier.padding(top = 24.dp)) { change(look.copy(veil = it)) }
+        }
+        AnimatedVisibility(!look.mini, enter = GROW, exit = SHRINK) {
+            Row(Modifier.padding(top = 26.dp).padding(horizontal = 62.dp).height(39.dp)) {
                 for (solid in listOf(false, true)) {
                     Box(
                         Modifier.weight(1f)
@@ -1328,6 +1479,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
                 }
             }
         }
+        AnimatedVisibility(look.mini, enter = GROW, exit = SHRINK) { Spacer(Modifier.height(18.dp)) }
     }
 
     @Composable
@@ -1456,44 +1608,141 @@ private constructor(context: Context, private val background: Executor) : FrameL
         }
     }
 
+    /** The apps that have widgets, and those of the one that is touched. */
     @Composable
-    private fun ColumnScope.WidgetPanel(look: LockLook, change: (LockLook) -> Unit) {
-        PanelTitle(stringResource(R.string.angel_lock_widgets))
-        val used = look.widgets.sumOf { LockWidgets.span(it) }
-        Row(
-            Modifier.padding(top = 16.dp, bottom = 10.dp)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
-            Arrangement.spacedBy(16.dp),
-        ) {
-            for (id in LockWidgets.ALL) {
-                val on = id in look.widgets
-                val fits = on || used + LockWidgets.span(id) <= 4
-                Column(
-                    Modifier.width(if (LockWidgets.span(id) == 2) 158.dp else 74.dp)
-                        .graphicsLayer { alpha = if (fits) 1f else 0.35f }
-                        .clickable(null, null, enabled = fits, role = Role.Checkbox) {
-                            change(
-                                look.copy(widgets = if (on) look.widgets - id else look.widgets + id)
-                            )
-                        },
-                    Arrangement.spacedBy(8.dp),
-                    Alignment.CenterHorizontally,
-                ) {
-                    Box {
-                        LockWidget(id, Modifier.height(72.dp))
-                        if (on) Minus(Modifier.offset((-8).dp, (-8).dp), "") {
-                            change(look.copy(widgets = look.widgets - id))
-                        }
+    private fun ColumnScope.WidgetPanel(look: LockLook, change: (LockLook) -> Unit, close: () -> Unit) {
+        var app by remember { mutableStateOf<LockWidgets.App?>(null) }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            Crossfade(app, Modifier.fillMaxSize(), tween(220), label = "app") { shown ->
+                if (shown == null) WidgetApps { app = it }
+                else WidgetSheet(shown, look, change) { close() }
+            }
+        }
+    }
+
+    @Composable
+    private fun WidgetApps(open: (LockWidgets.App) -> Unit) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.padding(top = 5.dp).size(50.dp, 4.5.dp).background(Color.White.copy(alpha = 0.5f), CircleShape))
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 64.dp)) {
+                for (app in LockWidgets.APPS) {
+                    val name = app.name(context)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .height(69.dp)
+                            .clickable(null, null, role = Role.Button) { open(app) }
+                            .padding(start = 27.dp),
+                        Arrangement.spacedBy(16.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        WidgetAppIcon(app, 46.dp)
+                        AngelText(name, color = Color.White, size = 17.sp, weight = FontWeight.Medium)
                     }
-                    AngelText(
-                        stringResource(LockWidgets.title(id)),
-                        color = Color.White,
-                        size = 12.sp,
-                        align = TextAlign.Center,
-                    )
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun WidgetSheet(app: LockWidgets.App, look: LockLook, change: (LockLook) -> Unit, close: () -> Unit) {
+        val dark = Color(0xFF111114)
+        val away = stringResource(R.string.angel_lock_close)
+        val used = look.widgets.sumOf { LockWidgets.span(it) }
+        val view = LocalView.current
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFFF1EFF4), RoundedCornerShape(42.dp)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 18.dp).height(42.dp)) {
+                Row(
+                    Modifier.align(Alignment.CenterStart),
+                    Arrangement.spacedBy(14.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    WidgetAppIcon(app, 31.dp)
+                    AngelText(app.name(context), color = dark, size = 16.sp, weight = FontWeight.Medium)
+                }
+                Canvas(
+                    Modifier.align(Alignment.CenterEnd)
+                        .size(34.dp)
+                        .semantics { contentDescription = away }
+                        .clickable(null, null, role = Role.Button, onClick = close)
+                        .padding(9.dp)
+                ) {
+                    val line = 2.dp.toPx()
+                    drawLine(dark, Offset.Zero, Offset(size.width, size.height), line, StrokeCap.Round)
+                    drawLine(dark, Offset(size.width, 0f), Offset(0f, size.height), line, StrokeCap.Round)
+                }
+            }
+            AngelText(
+                stringResource(app.title),
+                Modifier.padding(top = 20.dp),
+                color = dark,
+                size = 25.sp,
+                weight = FontWeight.Bold,
+            )
+            AngelText(
+                stringResource(app.about),
+                Modifier.padding(top = 5.dp).padding(horizontal = 24.dp),
+                color = Color(0xFF8A8A8E),
+                size = 15.sp,
+                align = TextAlign.Center,
+            )
+            Row(Modifier.weight(1f), Arrangement.spacedBy(19.dp), Alignment.CenterVertically) {
+                for (id in app.widgets) {
+                    val on = id in look.widgets
+                    val fits = !on && used + LockWidgets.span(id) <= 4
+                    val plate = RoundedCornerShape(10.dp)
+                    Box(
+                        Modifier.graphicsLayer { alpha = if (fits || on) 1f else 0.4f }
+                            .shadow(12.dp, plate, clip = false)
+                            .background(Brush.verticalGradient(listOf(Color(0xFF8B898E), Color(0xFF69676C))), plate)
+                            .clickable(null, null, enabled = fits, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                change(look.copy(widgets = look.widgets + id))
+                            }
+                    ) {
+                        LockWidget(id, Modifier.height(72.dp))
+                    }
+                }
+            }
+            AngelText(
+                stringResource(R.string.angel_lock_tap),
+                Modifier.padding(bottom = 88.dp),
+                color = Color(0xFF8A8A8E),
+                size = 15.sp,
+            )
+        }
+    }
+
+    @Composable
+    private fun WidgetAppIcon(app: LockWidgets.App, side: Dp) {
+        val icon by
+            produceState<Bitmap?>(null, app) {
+                value = withContext(Dispatchers.IO) { app.icon(context)?.toBitmap(160, 160) }
+            }
+        val picture = icon
+        val shape = RoundedCornerShape(side * 0.235f)
+        if (picture != null) {
+            androidx.compose.foundation.Image(picture.asImageBitmap(), null, Modifier.size(side).clip(shape))
+            return
+        }
+        // The one of the battery is not an app here.
+        Canvas(Modifier.size(side).background(Brush.verticalGradient(listOf(Color(0xFF54D66A), Color(0xFF2DB54B))), shape)) {
+            val wide = size.width * 0.56f
+            val high = size.height * 0.29f
+            drawRoundRect(
+                Color.White,
+                Offset((size.width - wide) / 2 - size.width * 0.02f, (size.height - high) / 2),
+                Size(wide, high),
+                androidx.compose.ui.geometry.CornerRadius(high * 0.33f),
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = 0.8f),
+                Offset((size.width + wide) / 2, size.height * 0.45f),
+                Size(size.width * 0.03f, size.height * 0.1f),
+                androidx.compose.ui.geometry.CornerRadius(size.width * 0.015f),
+            )
         }
     }
 
@@ -1738,6 +1987,25 @@ private constructor(context: Context, private val background: Executor) : FrameL
         private var current: AngelLockEditor? = null
         private var asked = false
 
+        /** Asked from the home screen or from Settings. */
+        const val ASKED = "org.theangelos.action.LOCK_SCREENS"
+
+        /** Listens to who asks for the collection from another app. */
+        fun listen(context: Context, background: Executor) {
+            context.registerReceiver(
+                object : android.content.BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) =
+                        // The one of the shade would hang it from there, where nothing is seen
+                        // while the shade is closed.
+                        open(context.applicationContext, background)
+                },
+                IntentFilter(ASKED),
+                android.Manifest.permission.WRITE_SECURE_SETTINGS,
+                Handler(Looper.getMainLooper()),
+                Context.RECEIVER_EXPORTED,
+            )
+        }
+
         /** Shows the collection over everything. */
         fun open(context: Context, background: Executor) {
             if (current != null || asked) return
@@ -1749,7 +2017,7 @@ private constructor(context: Context, private val background: Executor) : FrameL
                 (first ?: LockLooks.current).let { LockPapers.load(context, it.paper) }
                 handler.post {
                     asked = false
-                    if (first != null) LockLooks.put(context, 0, first)
+                    if (first != null) LockLooks.add(context, first)
                     val editor = AngelLockEditor(context, background)
                     val params =
                         WindowManager.LayoutParams(
@@ -1795,11 +2063,30 @@ private val LockFilter.title
 
 @Composable
 private fun Framed(modifier: Modifier, corner: Dp, name: String, chosen: Boolean, onClick: () -> Unit) {
-    val line by animateFloatAsState(if (chosen) 0.95f else 0.38f, label = "line")
+    // The chosen one beats, once every 1.35 seconds.
+    val beat =
+        if (!chosen) null
+        else
+            rememberInfiniteTransition(label = "beat")
+                .animateFloat(
+                    1f,
+                    0f,
+                    infiniteRepeatable(tween(675, easing = EaseInOut), RepeatMode.Reverse),
+                    label = "beat",
+                )
     Box(
         modifier
             .semantics { contentDescription = name }
-            .border(1.3.dp, Color.White.copy(alpha = line), RoundedCornerShape(corner))
+            .drawBehind {
+                val line = 1.3.dp.toPx()
+                drawRoundRect(
+                    Color.White.copy(alpha = if (beat == null) 0.38f else 0.36f + 0.56f * beat.value),
+                    Offset(line / 2, line / 2),
+                    Size(size.width - line, size.height - line),
+                    androidx.compose.ui.geometry.CornerRadius(corner.toPx() - line / 2),
+                    Stroke(line),
+                )
+            }
             .clickable(null, null, role = Role.Button, onClick = onClick)
     )
 }
@@ -1830,6 +2117,91 @@ private fun RoundGlyph(modifier: Modifier, name: String, onClick: () -> Unit) {
             .clickable(null, null, role = Role.Button, onClick = onClick)
     )
 }
+
+/** The disc with three dots. */
+@Composable
+private fun More(modifier: Modifier, onClick: () -> Unit) {
+    val name = stringResource(R.string.angel_lock_more)
+    Canvas(
+        modifier
+            .size(27.dp)
+            .semantics { contentDescription = name }
+            .clickable(null, null, role = Role.Button, onClick = onClick)
+    ) {
+        drawCircle(Color.White)
+        for (n in -1..1) {
+            drawCircle(Color(0xFF1C2026), 1.7.dp.toPx(), center + Offset(n * 5.8.dp.toPx(), 0f))
+        }
+    }
+}
+
+/** A white disc with the plus cut out. */
+@Composable
+private fun PlusDisc(side: Dp) {
+    Canvas(
+        Modifier.size(side).graphicsLayer {
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+        }
+    ) {
+        drawCircle(Color.White)
+        val half = size.width * 0.25f
+        for (arm in listOf(Offset(half, 0f), Offset(0f, half))) {
+            drawLine(
+                Color.Black, center - arm, center + arm, size.width * 0.115f, StrokeCap.Round,
+                blendMode = androidx.compose.ui.graphics.BlendMode.Clear,
+            )
+        }
+    }
+}
+
+/** What the three dots open: whether the subject goes over the clock. */
+@Composable
+private fun DepthMenu(shown: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
+    val origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
+    AnimatedVisibility(
+        shown,
+        modifier.padding(bottom = 284.dp, end = 30.dp),
+        enter = androidx.compose.animation.scaleIn(spring(0.78f, 380f), 0.3f, origin) + fadeIn(),
+        exit = androidx.compose.animation.scaleOut(spring(1f, 500f), 0.3f, origin) + fadeOut(),
+    ) {
+        val on = AngelTheme.style[AngelOptions.LockDepth]
+        Row(
+            Modifier.width(232.dp)
+                .height(52.dp)
+                .background(Color(0xF22A2E36), CircleShape)
+                .clickable(null, null, role = Role.Switch) {
+                    AngelSettings.write(
+                        context.contentResolver,
+                        AngelStyles.current(context).with(AngelOptions.LockDepth, !on),
+                    )
+                }
+                .padding(horizontal = 20.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            AngelText(if (on) "✓" else "", Modifier.width(18.dp), color = Color.White, weight = FontWeight.Bold)
+            AngelText(stringResource(R.string.angel_lock_depth), color = Color.White, size = 17.sp)
+        }
+    }
+}
+
+/** A round world with its lines cut out. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.globe() {
+    val r = size.minDimension / 2
+    val ink = Color(0xFF39434E)
+    val pen = Stroke(r * 0.1f)
+    drawCircle(Color.White, r)
+    drawOval(ink, center - Offset(r * 0.46f, r), Size(r * 0.92f, r * 2), style = pen)
+    drawLine(ink, center - Offset(0f, r), center + Offset(0f, r), r * 0.1f)
+    for (y in listOf(-0.48f, 0f, 0.48f)) {
+        drawLine(ink, center + Offset(-r, r * y), center + Offset(r, r * y), r * 0.1f)
+    }
+}
+
+/** What a panel no longer needs folds as the panel goes down. */
+private val GROW = expandVertically(spring(1f, 270f)) + fadeIn(tween(200, 80))
+private val SHRINK = shrinkVertically(spring(1f, 270f)) + fadeOut(tween(110))
 
 @Composable
 private fun TopPill(text: String, onClick: () -> Unit) {
@@ -1875,17 +2247,50 @@ private fun Dots(count: Int, now: Int) {
 private fun Drop(brush: Brush, chosen: Boolean, name: String, onClick: () -> Unit) {
     val ring by animateFloatAsState(if (chosen) 1f else 0f, spring(0.8f, 420f), label = "ring")
     Box(
-        Modifier.size(36.dp)
+        Modifier.size(44.dp)
             .border((2.4f * ring).dp, Color.White.copy(alpha = ring), CircleShape)
             .semantics { contentDescription = name }
             .clickable(null, null, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size((32 - 5 * ring).dp)
+            Modifier.size(33.dp)
                 .background(brush, CircleShape)
                 .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape)
         )
+    }
+}
+
+/** From the dark to the light of [ink], with a round handle of the color it gives. */
+@Composable
+private fun InkSlider(value: Int, ink: Color, modifier: Modifier, onChange: (Int) -> Unit) {
+    val change by rememberUpdatedState(onChange)
+    Canvas(
+        modifier.padding(horizontal = 30.dp).fillMaxWidth().height(32.dp).pointerInput(Unit) {
+            awaitEachGesture {
+                fun at(x: Float) =
+                    change(((x - size.height / 2f) / (size.width - size.height) * 100).roundToInt().coerceIn(0, 100))
+                val down = awaitFirstDown()
+                down.consume()
+                at(down.position.x)
+                drag(down.id) {
+                    it.consume()
+                    at(it.position.x)
+                }
+            }
+        }
+    ) {
+        val thick = 12.dp.toPx()
+        drawRoundRect(
+            Brush.horizontalGradient(listOf(LockLook.shade(ink, 100), LockLook.shade(ink, 50), LockLook.shade(ink, 0))),
+            Offset(0f, (size.height - thick) / 2),
+            Size(size.width, thick),
+            androidx.compose.ui.geometry.CornerRadius(thick / 2),
+        )
+        val r = size.height / 2
+        val at = Offset(r + (size.width - 2 * r) * value / 100f, r)
+        drawCircle(LockLook.shade(ink, 100 - value), r - 1.dp.toPx(), at)
+        drawCircle(Color.White, r - 1.dp.toPx(), at, style = Stroke(2.dp.toPx()))
     }
 }
 
@@ -1896,6 +2301,8 @@ private fun Slider(
     ink: Color,
     modifier: Modifier,
     onDone: () -> Unit = {},
+    /** Whether the line gets thicker towards the end. */
+    wedge: Boolean = false,
     onChange: (Int) -> Unit,
 ) {
     val change by rememberUpdatedState(onChange)
@@ -1904,7 +2311,7 @@ private fun Slider(
     val high = if (ink == Color.White) Color.White.copy(alpha = 0.6f) else LockLook.shade(ink, 100)
     Canvas(
         modifier
-            .padding(horizontal = 26.dp)
+            .padding(horizontal = 30.dp)
             .fillMaxWidth()
             .height(30.dp)
             .pointerInput(Unit) {
@@ -1926,14 +2333,27 @@ private fun Slider(
     ) {
         val c = size.height / 2
         val h = 6.dp.toPx()
-        drawRoundRect(
-            Brush.horizontalGradient(listOf(low, ink.copy(alpha = if (ink == Color.White) 0.3f else 1f), high)),
-            Offset(0f, c - h / 2),
-            Size(size.width, h),
-            androidx.compose.ui.geometry.CornerRadius(h / 2),
-        )
-        val w = 34.dp.toPx()
-        val t = 22.dp.toPx()
+        if (wedge) {
+            val thin = 1.5.dp.toPx()
+            val thick = 5.dp.toPx()
+            val line = androidx.compose.ui.graphics.Path()
+            line.moveTo(0f, c - thin)
+            line.lineTo(size.width - thick, c - thick)
+            line.arcTo(
+                androidx.compose.ui.geometry.Rect(Offset(size.width - thick, c), thick), -90f, 180f, false,
+            )
+            line.lineTo(0f, c + thin)
+            line.close()
+            drawPath(line, Color.White.copy(alpha = 0.26f))
+        } else
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(low, ink.copy(alpha = if (ink == Color.White) 0.3f else 1f), high)),
+                Offset(0f, c - h / 2),
+                Size(size.width, h),
+                androidx.compose.ui.geometry.CornerRadius(h / 2),
+            )
+        val w = 36.dp.toPx()
+        val t = 24.dp.toPx()
         val x = (size.width - w) * value / 100f
         drawRoundRect(
             Color.White,

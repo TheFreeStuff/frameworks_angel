@@ -109,6 +109,13 @@ class AngelTileState(
             onClick, onLongClick, onOpen, ink, form, seed, frame,
         )
 
+    /** The same, but touching it does something else. */
+    fun doing(onClick: () -> Unit) =
+        AngelTileState(
+            label, detail, description, stateDescription, active, enabled, toggle, pigment,
+            onClick, onLongClick, onOpen, ink, form, seed, frame,
+        )
+
     /** The same with a name that says it better than the one of Android. */
     fun named(label: String) =
         AngelTileState(
