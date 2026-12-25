@@ -253,6 +253,7 @@ constructor(
                     if (isLock != lock) {
                         isLock = lock
                         if (lock) stopLeaving()
+                        if (lock) landHome()
                         if (lock) followBar(true)
                         refresh()
                     }
@@ -398,25 +399,22 @@ constructor(
         if (before == 0f) {
             arrived = false
             closing = false
+            away = false
+            clearTo(0f)
             veilTo(0f)
             aside = lineUp()
             takePicture()
         }
         when {
             // The last stretch of the spring takes long, and nobody should have to wait for it.
-            now >= ARRIVAL && !arrived -> {
-                arrived = true
-                pane.opening = true
-                settling =
-                    ValueAnimator.ofFloat(veil, 1f).apply {
-                        duration = 220
-                        addUpdateListener { veilTo(it.animatedValue as Float) }
-                        start()
-                    }
+            // While the finger holds it, what is behind stays there.
+            now >= ARRIVAL && !arrived -> if (!shade.legacyShadeTracking.value) arrive()
+            arrived && now >= ARRIVAL -> {
+                if (closing && away) fadeVeil(1f, 100)
+                closing = false
             }
-            arrived && now >= ARRIVAL -> closing = false
             arrived && (closing || now < before) -> {
-                settling?.cancel()
+                if (!away || !closing) settling?.cancel()
                 pane.opening = false
                 val first = !closing
                 if (first) {
@@ -424,9 +422,14 @@ constructor(
                     flown = false
                     unlockAnimation.get().angelPrepareHome()
                 }
-                val left = ((now - VEIL_END) / (VEIL_START - VEIL_END)).coerceIn(0f, 1f)
-                veilTo(minOf(left, if (first) 1f else veil.coerceAtLeast(left)))
-                if (now < VEIL_START && now < before && !flown) {
+                if (away) {
+                    // The icons are not there, so the lip bends the wallpaper.
+                    if (first) fadeVeil(0f, 80)
+                } else {
+                    val left = ((now - VEIL_END) / (VEIL_START - VEIL_END)).coerceIn(0f, 1f)
+                    veilTo(minOf(left, if (first) 1f else veil.coerceAtLeast(left)))
+                }
+                if (now < ICONS_BACK && now < before && !flown) {
                     flown = true
                     unlockAnimation.get().angelPlayHome()
                 }
@@ -438,12 +441,75 @@ constructor(
             pane.hello = 0f
             followBar(true)
             settling?.cancel()
+            // Nobody has called them back.
+            if (away && !flown) unlockAnimation.get().angelLandHome()
+            away = false
+            flown = false
             arrived = false
             closing = false
             behind = null
             pane.behind = null
+            clearing?.cancel()
+            clearTo(0f)
             veilTo(0f)
         }
+    }
+
+    /** It is in its place, and from here on what is behind is the wallpaper. */
+    private fun arrive() {
+        arrived = true
+        // What was behind comes closer as it goes, unless it has already gone.
+        pane.opening = !away
+        fadeVeil(1f, 220)
+    }
+
+    private fun fadeVeil(to: Float, time: Long) {
+        settling?.cancel()
+        settling =
+            ValueAnimator.ofFloat(veil, to).apply {
+                duration = time
+                addUpdateListener { veilTo(it.animatedValue as Float) }
+                start()
+            }
+    }
+
+    /**
+     * The finger has gone and the pane goes down by itself. The home screen does not wait for it:
+     * its icons fly to the front and are lost at once, and the glass goes on over the wallpaper.
+     */
+    internal fun stays() {
+        if (!enabled || isLock || fraction <= 0f) return
+        val home = unlockAnimation.get()
+        if (!arrived && !away && home.angelIsHomeUnder()) {
+            away = true
+            flown = false
+            home.angelSendHome()
+            clearing?.cancel()
+            clearing =
+                ValueAnimator.ofFloat(cleared, 1f).apply {
+                    duration = AWAY
+                    addUpdateListener { clearTo(it.animatedValue as Float) }
+                    start()
+                }
+        }
+        if (fraction >= ARRIVAL && !arrived) arrive()
+    }
+
+    /** The home screen has gone, or is back in its place, without the pane having closed. */
+    private fun landHome() {
+        if (!away) return
+        away = false
+        unlockAnimation.get().angelLandHome()
+    }
+
+    private var away = false
+    private var clearing: ValueAnimator? = null
+    private var cleared by mutableFloatStateOf(0f)
+
+    /** How much of what was behind the glass has been replaced by the wallpaper alone. */
+    private fun clearTo(now: Float) {
+        cleared = now
+        pane.cleared = now
     }
 
     /**
@@ -755,7 +821,7 @@ constructor(
     }
 
     internal fun scene(screen: ScreenSize) =
-        CoverScene(screen, wallpaper, behind, if (isLock) 1f else veil, art, if (art == null) 0f else artShade())
+        CoverScene(screen, wallpaper, behind, if (isLock) 1f else maxOf(veil, cleared), art, if (art == null) 0f else artShade())
 
     /** The control center is open this much, from 0 to 1. */
     private fun coverWithControls(now: Float) {
@@ -1265,6 +1331,9 @@ constructor(
         /** The part of the way back in which the wallpaper vanishes. */
         const val VEIL_START = 0.24f
         const val VEIL_END = 0.04f
+        /** Where the pane is when the icons begin to come back, and what they take to go. */
+        const val ICONS_BACK = 0.28f
+        const val AWAY = 90L
         const val REBIRTH_DELAY = 3000L
         const val CAMERA_SOURCE = android.app.StatusBarManager.CAMERA_LAUNCH_SOURCE_QUICK_AFFORDANCE
     }

@@ -209,8 +209,27 @@ object AngelPanel {
     @JvmStatic
     fun letGo(stays: Boolean) {
         pull = 0f
-        if (!stays) cover?.letGo()
+        if (!stays) cover?.letGo() else if (!hidesNotices) cover?.stays()
     }
+
+    /**
+     * What is left of the way when the finger lets go of the notifications. Measured in a real one:
+     * a spring that starts with the speed of the finger and does not go past its place, the same to
+     * come and to leave.
+     */
+    @JvmStatic
+    fun fall(animator: android.animation.ValueAnimator, way: Float, speed: Float) {
+        if (way == 0f) return
+        val push = (speed / way).coerceIn(0f, FALL)
+        fun left(t: Float) = (1f + (FALL - push) * t) * exp(-FALL * t)
+        val end = left(FALL_TIME)
+        animator.duration = (FALL_TIME * 1000).toLong()
+        animator.interpolator =
+            android.animation.TimeInterpolator { (1f - left(it * FALL_TIME)) / (1f - end) }
+    }
+
+    private const val FALL = 17f
+    private const val FALL_TIME = 0.42f
 
     /** The grid has gone, and the next time it comes from the edge. */
     internal fun reset() {

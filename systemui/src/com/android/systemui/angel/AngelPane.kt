@@ -69,6 +69,13 @@ internal class AngelPane(context: Context) : View(context) {
             field = value
         }
 
+    /** How much of what was behind the glass has gone, leaving only the wallpaper. */
+    var cleared = 0f
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
     /** The wallpaper is already there, drawn by the system, as on the lock screen. */
     var overWallpaper = false
         set(value) {
@@ -82,7 +89,7 @@ internal class AngelPane(context: Context) : View(context) {
             when {
                 edge >= height - 0.5f -> 0f
                 overWallpaper -> 1f
-                else -> veil
+                else -> maxOf(veil, cleared)
             }
 
     /** The home bar shows itself for a moment as the pane begins to come. */
@@ -140,7 +147,8 @@ internal class AngelPane(context: Context) : View(context) {
         // Over the home screen or an app it has more contrast: white is hardly touched and what is
         // dark sinks, a lot when the glass begins to come and little once it has come down.
         val inside = INSIDE * ((1f - open) * 8f).coerceAtMost(1f) * wall
-        val seen = behindShader
+        // The icons vanish so soon that half way is a good moment to change what gives the tone.
+        val seen = if (cleared > 0.5f && wallShader != null) wallShader else behindShader
         val sink = along(SINK, open) * (1f - wall)
         val white = 1f + (along(WHITE, open) - 1f) * (1f - wall)
         // Under the date and the hour it is darker.
@@ -175,7 +183,7 @@ internal class AngelPane(context: Context) : View(context) {
 
         val first = behindShader ?: wallShader
         val second = wallShader ?: behindShader
-        val sees = if (wall >= 1f) wallShader != null else behindShader != null
+        val sees = if (wall >= 1f || cleared > 0f) wallShader != null else behindShader != null
         if (first != null && second != null) {
             lens.setInputShader("behind", first)
             lens.setInputShader("wall", second)
@@ -188,7 +196,7 @@ internal class AngelPane(context: Context) : View(context) {
         lens.setFloatUniform("radius", radius)
         lens.setFloatUniform("depth", depth)
         lens.setFloatUniform("bend", 58 * density)
-        lens.setFloatUniform("mixed", wall)
+        lens.setFloatUniform("mixed", maxOf(wall, cleared))
         lens.setFloatUniform("bar", barHeight)
         lens.setFloatUniform("bare", 1f - barSeen)
         lens.setFloatUniform("island", 42 * density)
